@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import app from './app.js';
 import { connectDB } from './db.js';
 import { startCreditHoldScheduler, stopCreditHoldScheduler } from './jobs/creditHoldJob.js';
+import { startEasypaisaVerificationScheduler, stopEasypaisaVerificationScheduler } from './jobs/easypaisaVerificationJob.js';
 
 const PORT = Number(process.env.PORT) || 5000;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -33,6 +34,7 @@ async function gracefulShutdown(signal) {
   shuttingDown = true;
   console.log(`\n[Server] Received ${signal}. Starting graceful shutdown...`);
   stopCreditHoldScheduler();
+  stopEasypaisaVerificationScheduler();
 
   const forceExitTimer = setTimeout(() => {
     console.error('[Server] Forced exit after shutdown timeout.');
@@ -78,8 +80,9 @@ try {
     console.log(`   - Mode:         ${process.env.NODE_ENV || 'development'}`);
     console.log(`======================================================\n`);
 
-    // Start background automated overdue credit-hold evaluation job (SRS FR-1.3 & FR-5.1)
+    // Start background automated overdue credit-hold & Easypaisa verification jobs
     startCreditHoldScheduler();
+    startEasypaisaVerificationScheduler();
   });
 
   // Prevent premature 502s behind reverse proxies (Render, Cloudflare, Nginx)

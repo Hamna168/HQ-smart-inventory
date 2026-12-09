@@ -1,17 +1,17 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { verifyWebhookSignature, generateOfflineLicenseToken } from '../src/services/subscriptionService.js';
+import { verifyWebhookSignature, parseEasypaisaSmsMessage } from '../src/services/subscriptionService.js';
 
-describe('Subscription, Payment Webhooks & Cryptographic Licensing', () => {
-  const TEST_SECRET = 'safepay_test_webhook_secret_for_automated_testing_12345';
+describe('Easypaisa Subscription, Payment Webhooks & SMS Parsing', () => {
+  const TEST_SECRET = 'easypaisa_test_webhook_secret_for_automated_testing_12345';
 
-  it('should correctly verify authentic HMAC-SHA256 webhook signatures', () => {
+  it('should correctly verify authentic HMAC-SHA256 Easypaisa webhook signatures', () => {
     const rawPayload = JSON.stringify({
       data: {
-        token: 'track_sp_test_9988',
-        ref: 'TXN-PKR-2026-TEST',
-        amount: 500,
+        token: 'ep_track_test_9988',
+        ref: 'TID-PKR-2026-TEST',
+        amount: 700,
         currency: 'PKR',
       },
     });
@@ -32,7 +32,7 @@ describe('Subscription, Payment Webhooks & Cryptographic Licensing', () => {
 
   it('should reject tampered or forged webhook payloads', () => {
     const rawPayload = JSON.stringify({
-      data: { token: 'track_sp_legit', amount: 500 },
+      data: { token: 'ep_track_legit', amount: 700 },
     });
 
     const forgedSignature = 'deadbeef1234567890abcdef1234567890abcdef1234567890abcdef12345678';
@@ -48,49 +48,28 @@ describe('Subscription, Payment Webhooks & Cryptographic Licensing', () => {
 
   it('should calculate next period correctly so early renewal never shortens customer time', () => {
     const now = new Date('2026-11-20T10:00:00.000Z');
-    // Customer has 10 days remaining on their active subscription
     const currentPeriodStart = new Date('2026-11-01T10:00:00.000Z');
-    const currentPeriodEnd = new Date('2026-12-01T10:00:00.000Z'); // 11 days in future
+    const currentPeriodEnd = new Date('2026-12-01T10:00:00.000Z');
 
-    let newPeriodStart;
     let newPeriodEnd;
-
-    // Early renewal rule
     if (currentPeriodEnd > now) {
-      newPeriodStart = currentPeriodStart;
       newPeriodEnd = new Date(currentPeriodEnd.getTime() + 30 * 24 * 60 * 60 * 1000);
     } else {
-      newPeriodStart = now;
       newPeriodEnd = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
     }
 
-    const expectedEnd = new Date('2026-12-31T10:00:00.000Z');
-    assert.strictEqual(newPeriodEnd.toISOString(), expectedEnd.toISOString(), 'Renewal must extend 30 days past current period end');
-
-    // 3 Calendar Days Grace Period
+    assert.strictEqual(newPeriodEnd.toISOString(), '2026-12-31T10:00:00.000Z');
     const gracePeriodEnd = new Date(newPeriodEnd.getTime() + 3 * 24 * 60 * 60 * 1000);
-    const expectedGrace = new Date('2027-01-03T10:00:00.000Z');
-    assert.strictEqual(gracePeriodEnd.toISOString(), expectedGrace.toISOString(), 'Grace period must be exactly 3 days past new period end');
+    assert.strictEqual(gracePeriodEnd.toISOString(), '2027-01-03T10:00:00.000Z');
   });
 
-  it('should generate and verify offline cryptographic license keys', () => {
-    const tokenData = generateOfflineLicenseToken({
-      organizationId: '66fa1234567890abcdef1234',
-      orgCode: 'ARG-PK',
-      daysValid: 365,
-      tier: 'ENTERPRISE_OFFLINE_LOCAL',
-    });
+  it('should parse Easypaisa incoming SMS notifications for automatic payment verification', () => {
+    const parsed = parseEasypaisaSmsMessage(
+      'You have received Rs. 700.00 from 03001234567 in your Easypaisa account. TID: 241987654321'
+    );
 
-    assert.ok(tokenData.licenseKey, 'License key must be generated');
-    assert.strictEqual(typeof tokenData.licenseKey, 'string');
-
-    // Decode and verify payload structure
-    const decodedJson = Buffer.from(tokenData.licenseKey, 'base64').toString('utf-8');
-    const parsed = JSON.parse(decodedJson);
-
-    assert.strictEqual(parsed.orgCode, 'ARG-PK');
-    assert.strictEqual(parsed.tier, 'ENTERPRISE_OFFLINE_LOCAL');
-    assert.ok(parsed.sig, 'Must contain cryptographic signature');
-    assert.ok(new Date(parsed.licensedUntil) > new Date(), 'License must be valid into the future');
+    assert.strictEqual(parsed.amount, 700);
+    assert.strictEqual(parsed.transactionReference, '241987654321');
+    assert.strictEqual(parsed.senderAccount, '+92 3001234567');
   });
 });

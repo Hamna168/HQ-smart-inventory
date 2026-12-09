@@ -15,12 +15,12 @@ const subscriptionPaymentSchema = new mongoose.Schema({
   },
   planTier: {
     type: String,
-    enum: ['STARTER', 'GROWTH', 'ENTERPRISE'],
+    enum: ['STARTER', 'GROWTH'],
     default: 'STARTER',
   },
   amount: {
     type: Number,
-    required: true, // PKR 500+
+    required: true,
     min: 1,
   },
   currency: {
@@ -30,12 +30,12 @@ const subscriptionPaymentSchema = new mongoose.Schema({
   },
   paymentMethod: {
     type: String,
-    enum: ['SAFEPAY_CHECKOUT', 'PAYFAST_MERCHANT', 'EASYPAISA_DIRECT', 'DIRECT_DEBIT_RECURRING', 'GATEWAY_SIMULATOR'],
-    default: 'SAFEPAY_CHECKOUT',
+    enum: ['EASYPAISA_PAY', 'EASYPAISA_DIRECT', 'EASYPAISA_AUTO', 'GATEWAY_SIMULATOR'],
+    default: 'EASYPAISA_PAY',
   },
   gateway: {
     type: String,
-    default: 'SAFEPAY',
+    default: 'EASYPAISA',
   },
   merchantAccount: {
     type: String,
@@ -45,7 +45,7 @@ const subscriptionPaymentSchema = new mongoose.Schema({
   },
   trackerToken: {
     type: String,
-    index: true, // Safepay tracker token track_...
+    index: true,
   },
   transactionReference: {
     type: String,
@@ -68,6 +68,9 @@ const subscriptionPaymentSchema = new mongoose.Schema({
     default: 'PENDING',
     index: true,
   },
+  verificationSource: {
+    type: String,
+  },
   periodCoveredStart: {
     type: Date,
   },
@@ -76,9 +79,6 @@ const subscriptionPaymentSchema = new mongoose.Schema({
   },
   verifiedAt: {
     type: Date,
-  },
-  checkoutUrl: {
-    type: String,
   },
   webhookPayload: {
     type: mongoose.Schema.Types.Mixed,

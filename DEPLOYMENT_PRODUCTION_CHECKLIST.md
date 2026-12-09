@@ -1,7 +1,7 @@
 # HQ Smart Inventory — Production Deployment Checklist
 
 ## 1. Prerequisites
-- **MongoDB Atlas (M10+ Replica Set)** or local **Docker MongoDB Replica Set (`rs0`)** — required for ACID multi-document transactions (`session.withTransaction()`) and Point-in-Time Recovery (PITR).
+- **MongoDB Atlas (M10+ Replica Set)** or local **Docker MongoDB Replica Set (`rs0`)** — required for ACID multi-document transactions (`session.withTransaction()`).
 - **Node.js v20+** (or Docker 24+).
 - **HTTPS Domain** with TLS termination (Render, Railway, Fly.io, Cloudflare, or Nginx).
 
@@ -12,10 +12,9 @@ Copy [`server/.env.example`](file:///c:/Users/HP/hq-inventory/server/.env.exampl
 3. `JWT_SECRET` — Minimum 32+ random characters (no dictionary words like `secret`, `change_this`, `12345`, or `default`).
 4. `CLIENT_ORIGIN` — Exact HTTPS frontend URL (e.g. `https://app.yourdomain.com`). Never use `*` in production.
 5. `EASYPAISA_ACCOUNT_NUMBER=+92 3319300535` & `EASYPAISA_ACCOUNT_TITLE=HQ Smart Inventory`.
-6. `VENDOR_ADMIN_KEY` — Strong random key used to confirm Easypaisa TIDs (`POST /api/subscription/easypaisa-verify`) and trigger global auto-renewals.
-7. `SAFEPAY_API_KEY`, `SAFEPAY_SECRET_KEY`, `SAFEPAY_WEBHOOK_SECRET` — Live merchant keys from Safepay dashboard; point Safepay webhook callback to `https://<your-domain>/api/subscription/webhook`.
-8. `VENDOR_PUBLIC_KEY` — Vendor RSA-2048 public PEM key for verifying offline license files.
-9. `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` — SMTP credentials for Password Reset emails and Low-Stock alerts.
+6. `EASYPAISA_WEBHOOK_SECRET` — HMAC-SHA256 secret for automatic Easypaisa webhook / SMS-forwarder verification (`POST /api/subscription/webhook` and `POST /api/subscription/easypaisa-sms-webhook`).
+7. `VENDOR_ADMIN_KEY` — Strong random key for operator Easypaisa verification fallback (`POST /api/subscription/easypaisa-verify`) and global auto-renew triggers.
+8. `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` — SMTP credentials for Password Reset emails and Low-Stock alerts.
 
 ## 3. Deploy Options
 - **Docker Compose**: `docker compose up -d --build`
@@ -31,6 +30,6 @@ Copy [`server/.env.example`](file:///c:/Users/HP/hq-inventory/server/.env.exampl
 ## 4. Post-Deploy Smoke Checks
 - `GET /api/health` returns `200 OK` with `{ ok: true, database: "connected" }`.
 - `GET /` serves the React SPA (`client/dist/index.html`).
-- Register a test organization at `/`: confirm 14-day `TRIAL` banner, default `Main Warehouse` (`WH-MAIN`), and Chart of Accounts.
-- Confirm Easypaisa account `+92 3319300535` is shown on the Subscription page and verify a test TID using `node server/src/scripts/verify_easypaisa.js --ref <TID>` (or `POST /api/subscription/easypaisa-verify` with `x-vendor-admin-key`).
-- Run `npm --prefix server test` locally before every release tag.
+- Register a test organization at `/`: confirm 14-day `TRIAL` banner, Starter (`PKR 500`), Growth (`PKR 700`), Enterprise (`Coming Soon`), and Easypaisa account `+92 3319300535`.
+- Connect your Easypaisa SMS-forwarder or webhook to `POST /api/subscription/easypaisa-sms-webhook` (or `POST /api/subscription/webhook`) for zero-touch automatic payment activation.
+- Run `npm --prefix server test` before every release tag.

@@ -38,19 +38,13 @@ export function validateProductionConfig(env = process.env, shouldExitOnFailure 
     }
   }
 
-  // 3. Webhook Signing Secrets
-  const safepaySecret = env.SAFEPAY_WEBHOOK_SECRET;
-  if (isProduction && !safepaySecret) {
-    errors.push('SAFEPAY_WEBHOOK_SECRET is required in production for server-to-server webhook verification.');
+  // 3. Easypaisa Webhook Signing Secret
+  const easypaisaSecret = env.EASYPAISA_WEBHOOK_SECRET;
+  if (isProduction && !easypaisaSecret) {
+    errors.push('EASYPAISA_WEBHOOK_SECRET is required in production for server-to-server payment verification.');
   }
 
-  // 4. Offline Licensing Public Key / Secret
-  const licenseKey = env.VENDOR_PUBLIC_KEY || env.LICENSE_SECRET;
-  if (isProduction && !licenseKey) {
-    errors.push('VENDOR_PUBLIC_KEY (or LICENSE_SECRET) must be set via environment variables in production. Built-in fallback strings are forbidden.');
-  }
-
-  // 5. Database Connection
+  // 4. Database Connection
   const mongoUri = env.MONGO_URI;
   if (isProduction && !mongoUri) {
     errors.push('MONGO_URI must be explicitly defined in production.');

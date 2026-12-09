@@ -1,15 +1,61 @@
 import crypto from 'node:crypto';
 import Subscription from '../models/Subscription.js';
 import SubscriptionPayment from '../models/SubscriptionPayment.js';
-import Organization from '../models/Organization.js';
-import { logAudit } from './auditLogger.js';
+import EasypaisaReceipt from '../models/EasypaisaReceipt.js';
 
 const PLAN_PRICE_PKR = 500;
-const PLAN_NAME = 'HQ Starter Wholesale Suite';
 const TRIAL_DAYS = 14;
 const GRACE_DAYS = 3;
-const SAFEPAY_WEBHOOK_SECRET = process.env.SAFEPAY_WEBHOOK_SECRET || 'safepay_dev_secret_pakistan_pk_2026';
 const DEFAULT_EASYPAISA_NUMBER = '+92 3319300535';
+
+export const SUBSCRIPTION_PLANS = {
+  STARTER: {
+    tier: 'STARTER',
+    id: 'STARTER_WHOLESALE_MONTHLY',
+    name: 'HQ Starter Wholesale Suite',
+    pricePKR: 500,
+    available: true,
+    comingSoon: false,
+    maxUsers: 5,
+    maxWarehouses: 2,
+    features: [
+      'Up to 2 Warehouses & 5 Team Users',
+      'Batched FIFO Inventory & POS',
+      'B2B Credit Controls & Double-Entry Accounting',
+    ],
+  },
+  GROWTH: {
+    tier: 'GROWTH',
+    id: 'GROWTH_WHOLESALE_MONTHLY',
+    name: 'HQ Growth Multi-Warehouse',
+    pricePKR: 700,
+    available: true,
+    comingSoon: false,
+    maxUsers: 25,
+    maxWarehouses: 10,
+    features: [
+      'Up to 10 Warehouses & 25 Team Users',
+      'Inter-Warehouse Transfers & Bulk CSV Import',
+      'Automated Overdue Credit Holds',
+    ],
+  },
+  ENTERPRISE: {
+    tier: 'ENTERPRISE',
+    id: 'ENTERPRISE_WHOLESALE_MONTHLY',
+    name: 'HQ Enterprise Wholesale Suite',
+    pricePKR: null,
+    available: false,
+    comingSoon: true,
+    statusLabel: 'Coming Soon',
+    maxUsers: -1,
+    maxWarehouses: -1,
+    features: [
+      'Unlimited Warehouses & Users',
+      'Dedicated Priority Support & Custom SLA',
+      'Coming Soon',
+    ],
+  },
+};
 
 export function getEasypaisaMerchantAccount() {
   const accountNumber = (process.env.EASYPAISA_ACCOUNT_NUMBER || DEFAULT_EASYPAISA_NUMBER).trim();
@@ -18,50 +64,28 @@ export function getEasypaisaMerchantAccount() {
     provider: 'EASYPAISA',
     accountNumber,
     accountTitle,
-    instructions: `Send the exact PKR plan amount via Easypaisa App or *786# to ${accountNumber} (${accountTitle}), then submit your Transaction ID (TID) for verification.`,
+    instructions: `Send the exact PKR plan amount via Easypaisa App or *786# to ${accountNumber} (${accountTitle}), then enter your Transaction ID (TID) below for automatic verification.`,
   };
 }
 
-export const SUBSCRIPTION_PLANS = {
-  STARTER: {
-    tier: 'STARTER',
-    id: 'STARTER_WHOLESALE_MONTHLY',
-    name: 'HQ Starter Wholesale Suite',
-    pricePKR: 500,
-    maxUsers: 5,
-    maxWarehouses: 2,
-    features: ['Up to 2 Warehouses & 5 Team Users', 'Batched FIFO Inventory & POS', 'B2B Credit Controls & Accounting'],
-  },
-  GROWTH: {
-    tier: 'GROWTH',
-    id: 'GROWTH_WHOLESALE_MONTHLY',
-    name: 'HQ Growth Multi-Warehouse',
-    pricePKR: 5000,
-    maxUsers: 25,
-    maxWarehouses: 10,
-    features: ['Up to 10 Warehouses & 25 Team Users', 'Inter-Warehouse Transfers & Bulk CSV Import', 'Automated Overdue Credit Holds'],
-  },
-  ENTERPRISE: {
-    tier: 'ENTERPRISE',
-    id: 'ENTERPRISE_WHOLESALE_MONTHLY',
-    name: 'HQ Enterprise Wholesale Suite',
-    pricePKR: 15000,
-    maxUsers: -1,
-    maxWarehouses: -1,
-    features: ['Unlimited Warehouses & Users', 'Air-Gapped RSA-2048 Offline Licensing', 'Dedicated Priority Support & PITR'],
-  },
-};
-
 export function resolvePlan(planTier) {
-  if (planTier && SUBSCRIPTION_PLANS[planTier]) {
+  if (planTier && SUBSCRIPTION_PLANS[planTier] && SUBSCRIPTION_PLANS[planTier].available) {
     return SUBSCRIPTION_PLANS[planTier];
   }
   return SUBSCRIPTION_PLANS.STARTER;
 }
 
+export function assertPlanAvailable(planTier) {
+  if (planTier && SUBSCRIPTION_PLANS[planTier] && !SUBSCRIPTION_PLANS[planTier].available) {
+    const err = new Error(`${SUBSCRIPTION_PLANS[planTier].name} is coming soon and not available for subscription yet.`);
+    err.status = 400;
+    throw err;
+  }
+}
+
 /**
  * Fetch or automatically initialize an organization's subscription record.
- * New organizations begin in a 14-day full-access TRIAL with 3 calendar days of grace period (SRS §2.8.3).
+ * New organizations begin in a 14-day full-access TRIAL with 3 calendar days of grace period.
  */
 export async function getOrCreateSubscription(organizationId) {
   let sub = await Subscription.findOne({ organizationId });
@@ -93,7 +117,6 @@ export async function getOrCreateSubscription(organizationId) {
     return sub;
   }
 
-  // Dynamically update status based on calendar time
   let updated = false;
 
   if (sub.currentPeriodEnd) {
@@ -107,15 +130,13 @@ export async function getOrCreateSubscription(organizationId) {
         sub.status = 'GRACE_PERIOD';
         updated = true;
       }
-    } else {
-      if (sub.status !== 'SUSPENDED') {
-        sub.status = 'SUSPENDED';
-        sub.auditTrail.push({
-          action: 'ACCESS_SUSPENDED',
-          details: 'Paid/trial period and 3 calendar days grace period elapsed. Access locked to billing.',
-        });
-        updated = true;
-      }
+    } else if (sub.status !== 'SUSPENDED') {
+      sub.status = 'SUSPENDED';
+      sub.auditTrail.push({
+        action: 'ACCESS_SUSPENDED',
+        details: 'Paid/trial period and 3 calendar days grace period elapsed. Access locked to billing.',
+      });
+      updated = true;
     }
   }
 
@@ -127,96 +148,351 @@ export async function getOrCreateSubscription(organizationId) {
 }
 
 /**
- * Create a hosted checkout session with Safepay / PayFast gateway integration.
- * Calls Safepay's /order/v1/init API when live credentials are configured.
+ * Parse Easypaisa incoming SMS notification text to extract PKR amount, TID, and sender number.
  */
-export async function createCheckoutSession({ organizationId, user, renewalMethod = 'MANUAL', planTier }) {
-  const sub = await getOrCreateSubscription(organizationId);
-  const selectedPlan = resolvePlan(planTier || sub.planTier);
-  const chargeAmount = selectedPlan.pricePKR || sub.amount || PLAN_PRICE_PKR;
-
-  const randomHex = crypto.randomBytes(8).toString('hex');
-  const transactionReference = `TXN-PKR-${Date.now()}-${randomHex.slice(0, 4).toUpperCase()}`;
-  const idempotencyKey = `IDEMP-${organizationId}-${Date.now()}-${randomHex}`;
-
-  const isProduction = process.env.NODE_ENV === 'production';
-  const isSafepayProd = isProduction || process.env.SAFEPAY_ENV === 'production';
-  const safepayApiBase = process.env.SAFEPAY_API_URL || (isSafepayProd ? 'https://api.getsafepay.com' : 'https://sandbox.api.getsafepay.com');
-  const safepayCheckoutBase = process.env.SAFEPAY_CHECKOUT_URL || (isSafepayProd ? 'https://getsafepay.com/checkout/pay' : 'https://sandbox.api.getsafepay.com/checkout/pay');
-  const safepayApiKey = process.env.SAFEPAY_API_KEY;
-  const clientOrigin = (process.env.CLIENT_ORIGIN || 'http://localhost:5173').split(',')[0].trim();
-
-  let trackerToken;
-  let checkoutUrl;
-
-  if (safepayApiKey && process.env.MOCK_PAYMENT_GATEWAY !== 'true') {
-    const resp = await fetch(`${safepayApiBase}/order/v1/init`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        client: safepayApiKey,
-        amount: chargeAmount,
-        currency: 'PKR',
-        environment: isSafepayProd ? 'production' : 'sandbox',
-      }),
-    });
-
-    const data = await resp.json().catch(() => ({}));
-    trackerToken = data?.data?.token;
-    if (!resp.ok || !trackerToken) {
-      throw new Error(data?.status?.message || data?.message || `Safepay session initialization failed (HTTP ${resp.status})`);
-    }
-
-    const params = new URLSearchParams({
-      beacon: trackerToken,
-      source: 'custom',
-      order_id: transactionReference,
-      redirect_url: `${clientOrigin}/?payment=success&ref=${transactionReference}`,
-      cancel_url: `${clientOrigin}/?payment=cancelled`,
-    });
-    if (!isSafepayProd) {
-      params.set('env', 'sandbox');
-    }
-    checkoutUrl = `${safepayCheckoutBase}?${params.toString()}`;
-  } else if (isProduction && process.env.OFFLINE_MODE !== 'true' && process.env.MOCK_PAYMENT_GATEWAY !== 'true') {
-    throw new Error('SAFEPAY_API_KEY is required in production to initiate hosted checkout sessions.');
-  } else {
-    trackerToken = `track_sp_${Date.now()}_${randomHex}`;
-    checkoutUrl = `${safepayCheckoutBase}?beacon=${trackerToken}&env=sandbox`;
+export function parseEasypaisaSmsMessage(smsText) {
+  const text = String(smsText || '').trim();
+  if (!text) {
+    throw new Error('SMS message text is empty');
   }
 
-  const payment = await SubscriptionPayment.create({
-    organizationId,
-    subscriptionId: sub._id,
-    planTier: selectedPlan.tier,
-    amount: chargeAmount,
-    currency: 'PKR',
-    paymentMethod: 'SAFEPAY_CHECKOUT',
-    gateway: 'SAFEPAY',
-    trackerToken,
-    transactionReference,
-    idempotencyKey,
-    renewalType: renewalMethod,
-    status: 'PENDING',
-    checkoutUrl,
+  // Match PKR / Rs. / Rs amount (e.g. "Rs. 700.00", "PKR 500", "Rs 700")
+  const amountMatch = text.match(/(?:Rs\.?|PKR)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
+  // Match TID / Trx ID / Txn ID / Ref
+  const tidMatch = text.match(/(?:TID|Trx\s*ID|Transaction\s*(?:ID|Ref(?:erence)?)|Ref)\s*[:#-]?\s*([A-Z0-9-]{6,32})/i);
+  // Match optional Pakistani mobile sender number (03XX..., +923XX..., 923XX...)
+  const senderMatch = text.match(/(?:from|sender)\s*(?:\+?92|0)?(3[0-9]{2}[- ]?[0-9]{7})/i);
+
+  if (!amountMatch || !tidMatch) {
+    throw new Error('Could not extract valid PKR amount and Easypaisa TID from SMS message.');
+  }
+
+  const amount = Math.round(Number(amountMatch[1].replace(/,/g, '')));
+  const transactionReference = tidMatch[1].trim().toUpperCase();
+  const senderAccount = senderMatch ? `+92 ${senderMatch[1].replace(/[^0-9]/g, '')}` : undefined;
+
+  if (!Number.isFinite(amount) || amount <= 0) {
+    throw new Error('Extracted Easypaisa SMS amount is invalid.');
+  }
+
+  return { amount, transactionReference, senderAccount };
+}
+
+/**
+ * Verify cryptographic HMAC-SHA256 webhook signature for Easypaisa payment notifications.
+ */
+export function verifyWebhookSignature({
+  rawBody,
+  signatureHeader,
+  secret = process.env.EASYPAISA_WEBHOOK_SECRET || 'easypaisa_dev_webhook_secret_pakistan_pk_2026',
+}) {
+  if (!signatureHeader || !secret) return false;
+  try {
+    const computed = crypto
+      .createHmac('sha256', secret)
+      .update(typeof rawBody === 'string' ? rawBody : JSON.stringify(rawBody))
+      .digest('hex');
+    const a = Buffer.from(computed);
+    const b = Buffer.from(String(signatureHeader).trim());
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Idempotently process a confirmed Easypaisa payment.
+ * Extends subscription period without shortening early renewers' remaining time.
+ */
+export async function processPaymentConfirmation({
+  trackerToken,
+  transactionReference,
+  amount,
+  currency = 'PKR',
+  gatewayData = {},
+  performedBy = 'EASYPAISA_AUTO_VERIFIER',
+  verificationSource = 'EASYPAISA',
+}) {
+  const orConditions = [];
+  if (trackerToken) orConditions.push({ trackerToken });
+  if (transactionReference) orConditions.push({ transactionReference: String(transactionReference).trim() });
+
+  const payment = orConditions.length > 0
+    ? await SubscriptionPayment.findOne({ $or: orConditions })
+    : null;
+
+  if (!payment) {
+    throw new Error(`Payment record not found for tracker: ${trackerToken || transactionReference}`);
+  }
+
+  if (payment.status === 'SUCCESS') {
+    const existingSub = await Subscription.findById(payment.subscriptionId);
+    return {
+      alreadyProcessed: true,
+      payment,
+      subscription: existingSub,
+      message: 'Payment was already verified and processed previously.',
+    };
+  }
+
+  if (Number(amount) !== payment.amount || currency.toUpperCase() !== payment.currency.toUpperCase()) {
+    payment.status = 'FAILED';
+    payment.failureReason = `Payment verification mismatch: Received ${currency} ${amount}, expected ${payment.currency} ${payment.amount}.`;
+    await payment.save();
+    throw new Error(payment.failureReason);
+  }
+
+  const sub = await Subscription.findById(payment.subscriptionId);
+  if (!sub) {
+    throw new Error('Associated subscription record not found');
+  }
+
+  const now = new Date();
+  const confirmedAt = new Date();
+
+  let newPeriodStart;
+  let newPeriodEnd;
+
+  if (sub.status === 'ACTIVE' && sub.currentPeriodEnd && sub.currentPeriodEnd > now) {
+    newPeriodStart = sub.currentPeriodStart || now;
+    newPeriodEnd = new Date(sub.currentPeriodEnd.getTime() + 30 * 24 * 60 * 60 * 1000);
+  } else {
+    newPeriodStart = confirmedAt;
+    newPeriodEnd = new Date(confirmedAt.getTime() + 30 * 24 * 60 * 60 * 1000);
+  }
+
+  const gracePeriodEnd = new Date(newPeriodEnd.getTime() + GRACE_DAYS * 24 * 60 * 60 * 1000);
+
+  payment.status = 'SUCCESS';
+  payment.verifiedAt = confirmedAt;
+  payment.verificationSource = verificationSource;
+  payment.periodCoveredStart = newPeriodStart;
+  payment.periodCoveredEnd = newPeriodEnd;
+  payment.webhookPayload = gatewayData;
+  if (transactionReference) {
+    payment.transactionReference = String(transactionReference).trim();
+  }
+  await payment.save();
+
+  const confirmedPlan = resolvePlan(payment.planTier || sub.planTier);
+  sub.status = 'ACTIVE';
+  sub.planTier = confirmedPlan.tier;
+  sub.planId = confirmedPlan.id;
+  sub.planName = confirmedPlan.name;
+  sub.amount = payment.amount;
+  sub.currentPeriodStart = newPeriodStart;
+  sub.currentPeriodEnd = newPeriodEnd;
+  sub.gracePeriodEnd = gracePeriodEnd;
+  sub.lastPaymentDate = confirmedAt;
+  sub.lastPaymentAmount = payment.amount;
+  sub.lastPaymentReference = payment.transactionReference;
+  sub.autoChargeFailedAt = null;
+  sub.autoChargeFailureReason = null;
+
+  if (payment.renewalType === 'AUTO_RENEW') {
+    sub.renewalMethod = 'AUTO_RENEW';
+    sub.autoRenew = true;
+    if (gatewayData?.customer_token) {
+      sub.gatewayRecurringToken = gatewayData.customer_token;
+    }
+  }
+
+  sub.auditTrail.push({
+    date: confirmedAt,
+    action: 'PAYMENT_VERIFIED_AND_EXTENDED',
+    details: `Verified PKR ${payment.amount} via Easypaisa (${verificationSource}). Next renewal: ${newPeriodEnd.toISOString().split('T')[0]}.`,
+    performedBy,
   });
 
+  await sub.save();
+
   return {
-    trackerToken,
-    transactionReference,
-    planTier: selectedPlan.tier,
-    planName: selectedPlan.name,
-    amount: chargeAmount,
-    currency: 'PKR',
-    checkoutUrl,
-    renewalMethod,
-    paymentId: payment._id,
+    alreadyProcessed: false,
+    payment,
+    subscription: sub,
   };
 }
 
 /**
- * Record an Easypaisa direct mobile-account transfer to the configured Pakistani merchant number (+92 3319300535).
- * Stays PENDING until confirmed by webhook or verified by the merchant/vendor operator.
+ * Automatically verify a pending Easypaisa payment against stored Easypaisa receipts
+ * or configured Easypaisa OpenAPI transaction inquiry endpoint.
+ */
+export async function attemptAutoVerifyEasypaisaPayment(payment) {
+  if (!payment || payment.status === 'SUCCESS') {
+    return { verified: payment?.status === 'SUCCESS', payment };
+  }
+
+  const ref = String(payment.transactionReference || '').trim();
+  if (!ref) {
+    return { verified: false, payment };
+  }
+
+  // 1. Check incoming verified Easypaisa receipts (from webhook or SMS forwarder)
+  const receipt = await EasypaisaReceipt.findOne({
+    transactionReference: { $in: [ref, ref.toUpperCase()] },
+    consumed: false,
+  });
+
+  if (receipt) {
+    if (Number(receipt.amount) === Number(payment.amount) && (receipt.currency || 'PKR').toUpperCase() === 'PKR') {
+      const result = await processPaymentConfirmation({
+        trackerToken: payment.trackerToken,
+        transactionReference: payment.transactionReference,
+        amount: receipt.amount,
+        currency: receipt.currency || 'PKR',
+        gatewayData: {
+          receiptId: receipt._id,
+          source: receipt.source,
+          receiverAccount: receipt.receiverAccount,
+          senderAccount: receipt.senderAccount,
+        },
+        performedBy: `EASYPAISA_AUTO_VERIFIER (${receipt.source})`,
+        verificationSource: receipt.source,
+      });
+
+      receipt.consumed = true;
+      receipt.consumedByPaymentId = payment._id;
+      receipt.consumedAt = new Date();
+      await receipt.save();
+
+      return { verified: true, ...result };
+    }
+  }
+
+  // 2. Query Easypaisa Merchant Inquiry API when configured
+  const verifyApiUrl = process.env.EASYPAISA_VERIFY_API_URL;
+  const apiKey = process.env.EASYPAISA_API_KEY;
+  if (verifyApiUrl && apiKey) {
+    const resp = await fetch(verifyApiUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        transactionReference: ref,
+        accountNumber: getEasypaisaMerchantAccount().accountNumber,
+        amount: payment.amount,
+        currency: 'PKR',
+      }),
+    });
+
+    const data = await resp.json().catch(() => ({}));
+    const paidStatus = String(data?.status || data?.transactionStatus || '').toUpperCase();
+    const paidAmount = Number(data?.amount ?? data?.transactionAmount);
+
+    if (resp.ok && ['PAID', 'COMPLETED', 'SUCCESS'].includes(paidStatus) && paidAmount === payment.amount) {
+      await EasypaisaReceipt.findOneAndUpdate(
+        { transactionReference: ref },
+        {
+          transactionReference: ref,
+          amount: paidAmount,
+          currency: 'PKR',
+          receiverAccount: getEasypaisaMerchantAccount().accountNumber,
+          source: 'MERCHANT_API',
+          rawPayload: data,
+          consumed: true,
+          consumedByPaymentId: payment._id,
+          consumedAt: new Date(),
+        },
+        { upsert: true, new: true }
+      );
+
+      const result = await processPaymentConfirmation({
+        trackerToken: payment.trackerToken,
+        transactionReference: ref,
+        amount: paidAmount,
+        currency: 'PKR',
+        gatewayData: data,
+        performedBy: 'EASYPAISA_MERCHANT_API',
+        verificationSource: 'MERCHANT_API',
+      });
+      return { verified: true, ...result };
+    }
+  }
+
+  return { verified: false, payment };
+}
+
+/**
+ * Ingest an incoming Easypaisa receipt (from webhook or SMS forwarder) and
+ * automatically reconcile any matching pending subscription payment.
+ */
+export async function ingestEasypaisaReceipt({
+  transactionReference,
+  trackerToken,
+  amount,
+  currency = 'PKR',
+  receiverAccount,
+  senderAccount,
+  source = 'WEBHOOK',
+  rawMessage,
+  rawPayload = {},
+}) {
+  const normalizedRef = String(transactionReference || '').trim();
+  const merchant = getEasypaisaMerchantAccount();
+
+  let receipt = null;
+  if (normalizedRef) {
+    receipt = await EasypaisaReceipt.findOne({
+      transactionReference: { $in: [normalizedRef, normalizedRef.toUpperCase()] },
+    });
+    if (!receipt) {
+      receipt = await EasypaisaReceipt.create({
+        transactionReference: normalizedRef,
+        amount: Number(amount),
+        currency: String(currency || 'PKR').toUpperCase(),
+        receiverAccount: receiverAccount || merchant.accountNumber,
+        senderAccount,
+        source,
+        rawMessage,
+        rawPayload,
+      });
+    }
+  }
+
+  // Try matching an existing pending payment by trackerToken or transactionReference
+  const query = [];
+  if (trackerToken) query.push({ trackerToken });
+  if (normalizedRef) {
+    query.push({ transactionReference: normalizedRef });
+    query.push({ transactionReference: normalizedRef.toUpperCase() });
+  }
+
+  const pendingPayment = query.length > 0 ? await SubscriptionPayment.findOne({ $or: query }) : null;
+  if (!pendingPayment) {
+    return {
+      matched: false,
+      receiptStored: Boolean(receipt),
+      message: 'Easypaisa receipt stored and queued for automatic matching when customer submits TID.',
+    };
+  }
+
+  const result = await processPaymentConfirmation({
+    trackerToken: pendingPayment.trackerToken,
+    transactionReference: pendingPayment.transactionReference,
+    amount: Number(amount),
+    currency,
+    gatewayData: rawPayload,
+    performedBy: `EASYPAISA_AUTO_VERIFIER (${source})`,
+    verificationSource: source,
+  });
+
+  if (receipt && !receipt.consumed) {
+    receipt.consumed = true;
+    receipt.consumedByPaymentId = pendingPayment._id;
+    receipt.consumedAt = new Date();
+    await receipt.save();
+  }
+
+  return {
+    matched: true,
+    ...result,
+  };
+}
+
+/**
+ * Submit an Easypaisa Pay transfer TID for +92 3319300535 and trigger immediate automatic verification.
  */
 export async function submitEasypaisaPayment({
   organizationId,
@@ -225,12 +501,16 @@ export async function submitEasypaisaPayment({
   senderAccount = '',
   renewalMethod = 'MANUAL',
 }) {
+  assertPlanAvailable(planTier);
+
   const normalizedRef = String(transactionReference || '').trim();
   if (normalizedRef.length < 6) {
-    throw new Error('A valid Easypaisa Transaction ID (TID / Reference) of at least 6 characters is required.');
+    throw new Error('A valid Easypaisa Transaction ID (TID) of at least 6 characters is required.');
   }
 
-  const duplicate = await SubscriptionPayment.findOne({ transactionReference: normalizedRef });
+  const duplicate = await SubscriptionPayment.findOne({
+    transactionReference: { $in: [normalizedRef, normalizedRef.toUpperCase()] },
+  });
   if (duplicate) {
     throw new Error(`Easypaisa Transaction ID '${normalizedRef}' has already been submitted.`);
   }
@@ -250,7 +530,7 @@ export async function submitEasypaisaPayment({
     planTier: selectedPlan.tier,
     amount: chargeAmount,
     currency: 'PKR',
-    paymentMethod: 'EASYPAISA_DIRECT',
+    paymentMethod: 'EASYPAISA_PAY',
     gateway: 'EASYPAISA',
     merchantAccount: merchant.accountNumber,
     senderAccount: String(senderAccount || '').trim() || undefined,
@@ -261,6 +541,9 @@ export async function submitEasypaisaPayment({
     status: 'PENDING',
   });
 
+  // Immediately run automatic verification in case the Easypaisa receipt/API already confirmed it
+  const autoResult = await attemptAutoVerifyEasypaisaPayment(payment).catch(() => ({ verified: false }));
+
   return {
     paymentId: payment._id,
     trackerToken,
@@ -269,13 +552,35 @@ export async function submitEasypaisaPayment({
     planName: selectedPlan.name,
     amount: chargeAmount,
     currency: 'PKR',
-    status: payment.status,
+    status: autoResult.verified ? 'SUCCESS' : 'PENDING',
+    autoVerified: Boolean(autoResult.verified),
     easypaisaAccount: merchant,
+    subscription: autoResult.subscription || null,
   };
 }
 
 /**
- * Confirm a pending Easypaisa direct transfer after verifying receipt on +92 3319300535.
+ * Background reconciliation job for pending Easypaisa payments.
+ */
+export async function runEasypaisaAutoVerificationJob() {
+  const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+  const pendingPayments = await SubscriptionPayment.find({
+    gateway: 'EASYPAISA',
+    status: 'PENDING',
+    createdAt: { $gte: sevenDaysAgo },
+  }).limit(100);
+
+  let verified = 0;
+  for (const payment of pendingPayments) {
+    const res = await attemptAutoVerifyEasypaisaPayment(payment).catch(() => ({ verified: false }));
+    if (res.verified) verified++;
+  }
+
+  return { checked: pendingPayments.length, verified };
+}
+
+/**
+ * Operator / fallback verification after confirming receipt on +92 3319300535.
  */
 export async function verifyEasypaisaPayment({
   transactionReference,
@@ -296,7 +601,6 @@ export async function verifyEasypaisaPayment({
     transactionReference: payment.transactionReference,
     amount: payment.amount,
     currency: payment.currency || 'PKR',
-    organizationId: payment.organizationId,
     gatewayData: {
       provider: 'EASYPAISA',
       merchantAccount: payment.merchantAccount || getEasypaisaMerchantAccount().accountNumber,
@@ -304,153 +608,10 @@ export async function verifyEasypaisaPayment({
       verifiedBy: confirmedBy,
     },
     performedBy: confirmedBy,
+    verificationSource: 'MANUAL_OPERATOR',
   });
 }
 
-/**
- * Verify cryptographic webhook signature from Safepay / PayFast.
- */
-export function verifyWebhookSignature({
-  rawBody,
-  signatureHeader,
-  secret = process.env.SAFEPAY_WEBHOOK_SECRET || SAFEPAY_WEBHOOK_SECRET,
-}) {
-  if (!signatureHeader) return false;
-  try {
-    const computed = crypto
-      .createHmac('sha256', secret)
-      .update(typeof rawBody === 'string' ? rawBody : JSON.stringify(rawBody))
-      .digest('hex');
-    return crypto.timingSafeEqual(Buffer.from(computed), Buffer.from(signatureHeader));
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Idempotently process confirmed payment from payment gateway.
- * Extends the subscription period without shortening early renewers' time.
- */
-export async function processPaymentConfirmation({
-  trackerToken,
-  transactionReference,
-  amount,
-  currency = 'PKR',
-  organizationId,
-  gatewayData = {},
-  performedBy = 'GATEWAY_WEBHOOK',
-}) {
-  const payment = await SubscriptionPayment.findOne({
-    $or: [
-      { trackerToken },
-      { transactionReference },
-    ],
-  });
-
-  if (!payment) {
-    throw new Error(`Payment record not found for tracker: ${trackerToken || transactionReference}`);
-  }
-
-  // IDEMPOTENCY GUARD: Do not process twice or grant duplicate time
-  if (payment.status === 'SUCCESS') {
-    const existingSub = await Subscription.findById(payment.subscriptionId);
-    return {
-      alreadyProcessed: true,
-      payment,
-      subscription: existingSub,
-      message: 'Payment was already processed and verified previously.',
-    };
-  }
-
-  // Strict validation of received amount and currency against recorded payment order
-  if (Number(amount) !== payment.amount || currency.toUpperCase() !== payment.currency.toUpperCase()) {
-    payment.status = 'FAILED';
-    payment.failureReason = `Payment verification mismatch: Received ${currency} ${amount}, expected ${payment.currency} ${payment.amount}.`;
-    await payment.save();
-    throw new Error(payment.failureReason);
-  }
-
-  const sub = await Subscription.findById(payment.subscriptionId);
-  if (!sub) {
-    throw new Error('Associated subscription record not found');
-  }
-
-  const now = new Date();
-  const confirmedAt = new Date();
-
-  // "Base the next paid period on the confirmed payment date, so renewing early doesn't shorten the customer's time."
-  // If subscription is currently ACTIVE and has remaining time, append 30 days to the existing periodEnd.
-  // Otherwise, start 30 days from confirmed payment date.
-  let newPeriodStart;
-  let newPeriodEnd;
-
-  if (sub.status === 'ACTIVE' && sub.currentPeriodEnd && sub.currentPeriodEnd > now) {
-    newPeriodStart = sub.currentPeriodStart || now;
-    newPeriodEnd = new Date(sub.currentPeriodEnd.getTime() + 30 * 24 * 60 * 60 * 1000);
-  } else {
-    newPeriodStart = confirmedAt;
-    newPeriodEnd = new Date(confirmedAt.getTime() + 30 * 24 * 60 * 60 * 1000);
-  }
-
-  // Strictly 3 calendar days of grace after periodEnd
-  const gracePeriodEnd = new Date(newPeriodEnd.getTime() + 3 * 24 * 60 * 60 * 1000);
-
-  // Update Payment record
-  payment.status = 'SUCCESS';
-  payment.verifiedAt = confirmedAt;
-  payment.periodCoveredStart = newPeriodStart;
-  payment.periodCoveredEnd = newPeriodEnd;
-  payment.webhookPayload = gatewayData;
-  if (transactionReference) {
-    payment.transactionReference = transactionReference;
-  }
-  await payment.save();
-
-  // Update Subscription record
-  const confirmedPlan = resolvePlan(payment.planTier || sub.planTier);
-  sub.status = 'ACTIVE';
-  sub.planTier = confirmedPlan.tier;
-  sub.planId = confirmedPlan.id;
-  sub.planName = confirmedPlan.name;
-  sub.amount = payment.amount;
-  sub.currentPeriodStart = newPeriodStart;
-  sub.currentPeriodEnd = newPeriodEnd;
-  sub.gracePeriodEnd = gracePeriodEnd;
-  sub.lastPaymentDate = confirmedAt;
-  sub.lastPaymentAmount = payment.amount;
-  sub.lastPaymentReference = payment.transactionReference;
-  sub.autoChargeFailedAt = null;
-  sub.autoChargeFailureReason = null;
-
-  // If customer opted into auto-renew during this payment
-  if (payment.renewalType === 'AUTO_RENEW') {
-    sub.renewalMethod = 'AUTO_RENEW';
-    sub.autoRenew = true;
-    if (gatewayData.customer_token) {
-      sub.gatewayRecurringToken = gatewayData.customer_token;
-    }
-  }
-
-  sub.auditTrail.push({
-    date: confirmedAt,
-    action: 'PAYMENT_VERIFIED_AND_EXTENDED',
-    details: `Confirmed PKR ${payment.amount} via ${payment.gateway}. Next renewal: ${newPeriodEnd.toISOString().split('T')[0]}. Grace through: ${gracePeriodEnd.toISOString().split('T')[0]}.`,
-    performedBy,
-  });
-
-  await sub.save();
-
-  return {
-    alreadyProcessed: false,
-    payment,
-    subscription: sub,
-  };
-}
-
-/**
- * Update Renewal Preferences (Manual vs. Auto-Renew).
- * Customers can toggle auto-renew off at any time without losing paid period access.
- */
 export async function updateRenewalPreferences(organizationId, { renewalMethod, autoRenew }) {
   const sub = await getOrCreateSubscription(organizationId);
 
@@ -473,13 +634,11 @@ export async function updateRenewalPreferences(organizationId, { renewalMethod, 
 }
 
 /**
- * Execute Recurring Auto-Charge Job (Cron or Scheduled Trigger).
- * "Make sure a manual payment prevents a duplicate automatic charge."
- * Initiates real tokenized debit with payment gateway in production.
+ * Execute recurring auto-renewal check via Easypaisa Pay.
  */
 export async function runAutomatedRenewalJob(organizationId = null) {
   const now = new Date();
-  const dueThreshold = new Date(now.getTime() + 24 * 60 * 60 * 1000); // due within 24h
+  const dueThreshold = new Date(now.getTime() + 24 * 60 * 60 * 1000);
 
   const filter = {
     autoRenew: true,
@@ -491,11 +650,10 @@ export async function runAutomatedRenewalJob(organizationId = null) {
   }
 
   const dueSubscriptions = await Subscription.find(filter);
-
   const results = [];
+  const merchant = getEasypaisaMerchantAccount();
 
   for (const sub of dueSubscriptions) {
-    // DUPLICATE GUARD: If a manual payment was made and periodEnd is far in the future, SKIP
     if (sub.currentPeriodEnd > dueThreshold) {
       results.push({ subscriptionId: sub._id, status: 'SKIPPED_ALREADY_PAID' });
       continue;
@@ -503,19 +661,21 @@ export async function runAutomatedRenewalJob(organizationId = null) {
 
     const activePlan = resolvePlan(sub.planTier);
     const renewalAmount = sub.amount || activePlan.pricePKR || PLAN_PRICE_PKR;
-    const txnRef = `REC-PKR-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-    const trackerToken = `rec_track_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+    const txnRef = `EP-REC-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const trackerToken = `ep_rec_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
 
-    // Tokenized Recurring Debit Guard: Cannot auto-charge without saved provider token
-    if (!sub.gatewayRecurringToken) {
-      const failureReason = 'No saved recurring payment token on file for automatic debit. Customer manual checkout required.';
+    const chargeApiUrl = process.env.EASYPAISA_AUTO_CHARGE_URL;
+    const apiKey = process.env.EASYPAISA_API_KEY;
+
+    if (!sub.gatewayRecurringToken && !(chargeApiUrl && apiKey)) {
+      const failureReason = `Easypaisa recurring token not linked. Please send PKR ${renewalAmount} to ${merchant.accountNumber} and submit your TID.`;
       sub.autoChargeFailedAt = now;
       sub.autoChargeFailureReason = failureReason;
       if (now > sub.currentPeriodEnd) {
         sub.status = now <= sub.gracePeriodEnd ? 'GRACE_PERIOD' : 'PAST_DUE';
       }
       sub.auditTrail.push({
-        action: 'AUTORENEW_NO_TOKEN',
+        action: 'AUTORENEW_MANUAL_TRANSFER_REQUIRED',
         details: failureReason,
         performedBy: 'SYSTEM_AUTORENEW_JOB',
       });
@@ -530,8 +690,9 @@ export async function runAutomatedRenewalJob(organizationId = null) {
       planTier: activePlan.tier,
       amount: renewalAmount,
       currency: 'PKR',
-      paymentMethod: 'DIRECT_DEBIT_RECURRING',
-      gateway: 'SAFEPAY',
+      paymentMethod: 'EASYPAISA_AUTO',
+      gateway: 'EASYPAISA',
+      merchantAccount: merchant.accountNumber,
       trackerToken,
       transactionReference: txnRef,
       renewalType: 'AUTO_RENEW',
@@ -539,61 +700,44 @@ export async function runAutomatedRenewalJob(organizationId = null) {
     });
 
     try {
-      const isProduction = process.env.NODE_ENV === 'production';
-      const safepayBase = process.env.SAFEPAY_API_URL || (isProduction ? 'https://api.getsafepay.com' : 'https://sandbox.api.getsafepay.com');
-      const safepaySecret = process.env.SAFEPAY_SECRET_KEY;
-
-      if (safepaySecret && !process.env.MOCK_PAYMENT_GATEWAY) {
-        // Direct Provider Token Charge (HTTP call to Safepay)
-        const resp = await fetch(`${safepayBase}/order/v1/token/charge`, {
+      if (chargeApiUrl && apiKey) {
+        const resp = await fetch(chargeApiUrl, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'X-SFPY-MERCHANT-SECRET': safepaySecret,
+            Authorization: `Bearer ${apiKey}`,
           },
           body: JSON.stringify({
-            customer_token: sub.gatewayRecurringToken,
+            customerToken: sub.gatewayRecurringToken,
             amount: renewalAmount,
             currency: 'PKR',
             reference: txnRef,
+            accountNumber: merchant.accountNumber,
           }),
         });
 
         const body = await resp.json().catch(() => ({}));
-        if (!resp.ok || body.status !== 'PAID') {
-          throw new Error(body.message || `Payment provider returned HTTP ${resp.status}`);
+        if (!resp.ok || !['PAID', 'SUCCESS'].includes(String(body.status || '').toUpperCase())) {
+          throw new Error(body.message || `Easypaisa recurring charge failed (HTTP ${resp.status})`);
         }
 
         await processPaymentConfirmation({
           trackerToken,
-          transactionReference: body.data?.ref || txnRef,
+          transactionReference: body.transactionReference || txnRef,
           amount: renewalAmount,
           currency: 'PKR',
-          organizationId: sub.organizationId,
           gatewayData: body,
-          performedBy: 'PROVIDER_TOKEN_CHARGE',
-        });
-
-        results.push({ subscriptionId: sub._id, status: 'RENEWED', txnRef });
-      } else if (process.env.MOCK_PAYMENT_GATEWAY === 'true' || !isProduction) {
-        // Development / Test Harness Mock Path
-        await processPaymentConfirmation({
-          trackerToken: payment.trackerToken,
-          transactionReference: txnRef,
-          amount: renewalAmount,
-          currency: 'PKR',
-          organizationId: sub.organizationId,
-          gatewayData: { recurring: true, sandboxHarness: true },
-          performedBy: 'SYSTEM_AUTORENEW_JOB_MOCK',
+          performedBy: 'EASYPAISA_AUTO_CHARGE',
+          verificationSource: 'MERCHANT_API',
         });
 
         results.push({ subscriptionId: sub._id, status: 'RENEWED', txnRef });
       } else {
-        throw new Error('SAFEPAY_SECRET_KEY is required in production to process automated recurring charges.');
+        throw new Error('Easypaisa recurring charge API is not configured.');
       }
     } catch (err) {
       payment.status = 'FAILED';
-      payment.failureReason = err.message || 'Payment provider declined recurring debit';
+      payment.failureReason = err.message || 'Easypaisa recurring debit failed';
       await payment.save();
 
       sub.autoChargeFailedAt = new Date();
@@ -603,7 +747,7 @@ export async function runAutomatedRenewalJob(organizationId = null) {
       }
       sub.auditTrail.push({
         action: 'AUTORENEW_CHARGE_FAILED',
-        details: `Recurring charge failed: ${sub.autoChargeFailureReason}. 3-day grace period active.`,
+        details: `Recurring charge failed: ${sub.autoChargeFailureReason}.`,
         performedBy: 'SYSTEM_AUTORENEW_JOB',
       });
       await sub.save();
@@ -615,187 +759,15 @@ export async function runAutomatedRenewalJob(organizationId = null) {
   return results;
 }
 
-function getLicenseSecret() {
-  const isProduction = process.env.NODE_ENV === 'production';
-  const secret = process.env.LICENSE_SECRET;
-  if (isProduction && (!secret || secret.length < 32)) {
-    throw new Error('SECURITY BLOCKER: LICENSE_SECRET must be configured via environment variables in production (minimum 32 characters).');
-  }
-  return secret || 'hq_inventory_offline_dev_secret_pakistan_2026';
-}
-
-/**
- * Generate a cryptographically signed offline license token.
- * Trust boundary: Restricted to vendor authority; uses RSA asymmetric signing or HMAC fallback.
- */
-export function generateOfflineLicenseToken({
-  organizationId,
-  orgCode = 'ARG-PK',
-  daysValid = 365,
-  tier = 'ENTERPRISE_OFFLINE_LOCAL',
-  privateKeyPem = process.env.VENDOR_PRIVATE_KEY,
-  secret = process.env.LICENSE_SECRET,
-}) {
-  const issuedAt = new Date();
-  const licensedUntil = new Date(issuedAt.getTime() + daysValid * 24 * 60 * 60 * 1000);
-
-  const payload = {
-    v: 2,
-    orgId: String(organizationId),
-    orgCode,
-    tier,
-    issuedAt: issuedAt.toISOString(),
-    licensedUntil: licensedUntil.toISOString(),
-    maxOfflineDays: daysValid,
-  };
-
-  const payloadJson = JSON.stringify(payload);
-  let signature;
-  let algorithm;
-
-  if (privateKeyPem) {
-    const normalizedPriv = privateKeyPem.replace(/\\n/g, '\n');
-    const signer = crypto.createSign('SHA256');
-    signer.update(payloadJson);
-    signer.end();
-    signature = signer.sign(normalizedPriv, 'base64');
-    algorithm = 'RSA-SHA256';
-  } else {
-    const hmacSecret = secret || getLicenseSecret();
-    signature = crypto.createHmac('sha256', hmacSecret).update(payloadJson).digest('hex');
-    algorithm = 'HMAC-SHA256';
-  }
-
-  const licensePayload = {
-    ...payload,
-    alg: algorithm,
-    sig: signature,
-  };
-
-  return {
-    licenseKey: Buffer.from(JSON.stringify(licensePayload)).toString('base64'),
-    licensedUntil,
-    daysValid,
-    tier,
-    orgId: String(organizationId),
-  };
-}
-
-/**
- * Verify and apply an offline cryptographic license key.
- * Enforces organization binding, signature verification, and expiration date.
- */
-export async function applyOfflineLicenseKey({ organizationId, licenseKey, performedBy = 'OFFLINE_ADMIN' }) {
-  if (!licenseKey || typeof licenseKey !== 'string') {
-    throw new Error('Please provide a valid offline license key string.');
-  }
-
-  let data;
-  try {
-    const raw = Buffer.from(licenseKey.trim(), 'base64').toString('utf-8');
-    data = JSON.parse(raw);
-  } catch {
-    throw new Error('Invalid license format. License key must be a valid Base64 signed token.');
-  }
-
-  const { sig, alg, ...payload } = data;
-  if (!sig || !payload.licensedUntil) {
-    throw new Error('Malformed license payload: Missing signature or expiration date.');
-  }
-
-  // 1. Strict Organization Binding Guard (Release Blocker #3)
-  if (payload.orgId && String(payload.orgId) !== String(organizationId)) {
-    throw new Error(
-      `Cross-organization license reuse forbidden: This license was issued for organization '${payload.orgId}' (${payload.orgCode || 'Unknown'}), not for your organization '${organizationId}'.`
-    );
-  }
-
-  // 2. Cryptographic Signature Verification
-  const payloadJson = JSON.stringify(payload);
-  let isValid = false;
-
-  const vendorPublicKey = process.env.VENDOR_PUBLIC_KEY?.replace(/\\n/g, '\n');
-  if (vendorPublicKey && alg === 'RSA-SHA256') {
-    try {
-      const verifier = crypto.createVerify('SHA256');
-      verifier.update(payloadJson);
-      verifier.end();
-      isValid = verifier.verify(vendorPublicKey, sig, 'base64');
-    } catch {
-      isValid = false;
-    }
-  } else {
-    // HMAC signature verification
-    const secret = getLicenseSecret();
-    const expectedSig = crypto
-      .createHmac('sha256', secret)
-      .update(payloadJson)
-      .digest('hex');
-
-    const sigBuf = Buffer.from(sig);
-    const expBuf = Buffer.from(expectedSig);
-    isValid = sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf);
-  }
-
-  if (!isValid) {
-    throw new Error('Cryptographic signature verification failed: Tampered or invalid license key.');
-  }
-
-  // 3. Expiration Check
-  const now = new Date();
-  const licensedUntil = new Date(payload.licensedUntil);
-  if (licensedUntil <= now) {
-    throw new Error(`This license expired on ${licensedUntil.toLocaleDateString()}. Please request a renewed offline license.`);
-  }
-
-  const sub = await getOrCreateSubscription(organizationId);
-
-  // Extend subscription with verified offline lease
-  const gracePeriodEnd = new Date(licensedUntil.getTime() + 14 * 24 * 60 * 60 * 1000); // 14 days grace for offline enterprise
-
-  sub.status = 'ACTIVE';
-  sub.deploymentMode = 'OFFLINE_LOCAL';
-  sub.currentPeriodStart = new Date(payload.issuedAt || now);
-  sub.currentPeriodEnd = licensedUntil;
-  sub.gracePeriodEnd = gracePeriodEnd;
-  sub.offlineLicense = {
-    licenseKey: licenseKey.slice(0, 32) + '...',
-    licensedUntil,
-    issuedAt: new Date(payload.issuedAt || now),
-    maxOfflineDays: payload.maxOfflineDays || 365,
-    licenseTier: payload.tier || 'ENTERPRISE_OFFLINE_LOCAL',
-    signature: sig,
-  };
-
-  sub.auditTrail.push({
-    date: now,
-    action: 'OFFLINE_LICENSE_ACTIVATED',
-    details: `Activated cryptographic offline license tier '${payload.tier}'. Valid through ${licensedUntil.toISOString().split('T')[0]} without internet.`,
-    performedBy,
-  });
-
-  await sub.save();
-
-  return {
-    ok: true,
-    message: `Offline License successfully activated! Full business access verified until ${licensedUntil.toLocaleDateString()}. Zero internet connection required.`,
-    subscription: sub,
-  };
-}
-
-/**
- * Return current server connectivity and deployment profile.
- */
 export function getDeploymentConnectivity() {
-  const isExplicitOffline = process.env.OFFLINE_MODE === 'true';
   const mongoUri = process.env.MONGO_URI || '';
   const isLocalDb = mongoUri.includes('127.0.0.1') || mongoUri.includes('localhost') || !mongoUri;
 
   return {
-    isOfflineMode: isExplicitOffline || isLocalDb,
+    isDevelopment: process.env.NODE_ENV !== 'production',
     deploymentType: isLocalDb ? 'LOCAL_ON_PREMISE' : 'CLOUD_HYBRID',
     databaseTarget: isLocalDb ? 'Localhost MongoDB (127.0.0.1)' : 'Remote MongoDB Cluster',
-    safepayAvailable: !isExplicitOffline && Boolean(process.env.SAFEPAY_API_KEY),
-    smtpAvailable: !isExplicitOffline && Boolean(process.env.SMTP_USER),
+    easypaisaAutoVerifyAvailable: Boolean(process.env.EASYPAISA_WEBHOOK_SECRET || (process.env.EASYPAISA_VERIFY_API_URL && process.env.EASYPAISA_API_KEY)),
+    smtpAvailable: Boolean(process.env.SMTP_USER),
   };
 }

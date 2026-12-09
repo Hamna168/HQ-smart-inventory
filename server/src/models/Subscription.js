@@ -73,27 +73,13 @@ const subscriptionSchema = new mongoose.Schema({
     type: String,
   },
   gatewayRecurringToken: {
-    type: String, // Tokenized authorization for auto-renewal (never raw cards)
+    type: String,
   },
   autoChargeFailedAt: {
     type: Date,
   },
   autoChargeFailureReason: {
     type: String,
-  },
-  // Offline & Local Server License Management (SRS ISO/IEC/IEEE 29148:2018)
-  deploymentMode: {
-    type: String,
-    enum: ['ONLINE_SAAS', 'OFFLINE_LOCAL', 'HYBRID'],
-    default: 'HYBRID',
-  },
-  offlineLicense: {
-    licenseKey: { type: String },
-    licensedUntil: { type: Date },
-    issuedAt: { type: Date },
-    maxOfflineDays: { type: Number, default: 365 },
-    licenseTier: { type: String, default: 'ENTERPRISE_OFFLINE_LOCAL' },
-    signature: { type: String },
   },
   auditTrail: [{
     date: { type: Date, default: Date.now },
@@ -103,23 +89,14 @@ const subscriptionSchema = new mongoose.Schema({
   }],
 }, { timestamps: true });
 
-// Virtual to evaluate active access including 14-day trial, 3-day grace period, and bounded offline license
+// Evaluate active access including 14-day trial and 3-day grace period
 subscriptionSchema.methods.hasAccess = function () {
   const now = new Date();
 
-  // 1. Check Offline Cryptographic License if present
-  if (this.offlineLicense && this.offlineLicense.licensedUntil) {
-    if (now <= this.offlineLicense.licensedUntil) {
-      return true;
-    }
-  }
-
-  // 2. Check Standard Paid Period or Active 14-Day Trial
   if (['ACTIVE', 'TRIAL'].includes(this.status) && this.currentPeriodEnd && now <= this.currentPeriodEnd) {
     return true;
   }
 
-  // 3. Check 3-day grace period
   if (this.gracePeriodEnd && now <= this.gracePeriodEnd) {
     return true;
   }
@@ -127,16 +104,9 @@ subscriptionSchema.methods.hasAccess = function () {
   return false;
 };
 
-// Method to compute status dynamically based on current time
+// Compute status dynamically based on current calendar time
 subscriptionSchema.methods.getComputedStatus = function () {
   const now = new Date();
-
-  // Check offline license lease first
-  if (this.offlineLicense && this.offlineLicense.licensedUntil) {
-    if (now <= this.offlineLicense.licensedUntil) {
-      return 'ACTIVE';
-    }
-  }
 
   if (!this.currentPeriodEnd) {
     return 'PENDING_PAYMENT';

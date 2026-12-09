@@ -92,8 +92,9 @@ async function seedDemoData() {
     if (!sub) {
       sub = await Subscription.create({
         organizationId: orgId,
-        planId: 'ENTERPRISE_WHOLESALE_MONTHLY',
-        planName: 'HQ Enterprise Wholesale Suite',
+        planTier: 'STARTER',
+        planId: 'STARTER_WHOLESALE_MONTHLY',
+        planName: 'HQ Starter Wholesale Suite',
         amount: 500,
         currency: 'PKR',
         billingInterval: 'MONTHLY',
@@ -105,10 +106,10 @@ async function seedDemoData() {
         gracePeriodEnd: graceEnd,
         lastPaymentDate: now,
         lastPaymentAmount: 500,
-        lastPaymentReference: 'TXN-INIT-SAFEPAY-500',
+        lastPaymentReference: 'TXN-INIT-EASYPAISA-500',
         auditTrail: [{
           action: 'SUBSCRIPTION_INITIALIZED',
-          details: 'Initialized active 30-day enterprise tier with Safepay recurring authorization.',
+          details: 'Initialized active 30-day starter tier via Easypaisa (+92 3319300535).',
           performedBy: 'SYSTEM_SEEDER',
         }],
       });

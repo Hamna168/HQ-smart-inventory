@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import app from '../src/app.js';
 
-describe('Payment Gateway Webhook Verification & Incomplete Payload Rejection', () => {
+describe('Easypaisa Webhook Verification & Incomplete Payload Rejection', () => {
   let server;
   let baseUrl;
-  const WEBHOOK_SECRET = 'safepay_production_secret_32_characters_long_12345';
+  const WEBHOOK_SECRET = 'easypaisa_production_secret_32_characters_long_12345';
 
   before(async () => {
-    process.env.SAFEPAY_WEBHOOK_SECRET = WEBHOOK_SECRET;
+    process.env.EASYPAISA_WEBHOOK_SECRET = WEBHOOK_SECRET;
     await new Promise((resolve) => {
       server = app.listen(0, '127.0.0.1', () => {
         const port = server.address().port;
@@ -31,7 +31,7 @@ describe('Payment Gateway Webhook Verification & Incomplete Payload Rejection', 
 
   it('should reject unsigned webhook requests with HTTP 401 Unauthorized', async () => {
     const payload = JSON.stringify({
-      data: { token: 'track_test_123', ref: 'TXN-123', amount: 500, currency: 'PKR' },
+      data: { token: 'ep_track_123', ref: 'TID-123', amount: 700, currency: 'PKR' },
     });
 
     const res = await fetch(`${baseUrl}/api/subscription/webhook`, {
@@ -47,7 +47,7 @@ describe('Payment Gateway Webhook Verification & Incomplete Payload Rejection', 
 
   it('should reject forged/invalid HMAC signatures with HTTP 401 Unauthorized', async () => {
     const payload = JSON.stringify({
-      data: { token: 'track_test_123', ref: 'TXN-123', amount: 500, currency: 'PKR' },
+      data: { token: 'ep_track_123', ref: 'TID-123', amount: 700, currency: 'PKR' },
     });
     const forgedSig = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 
@@ -55,7 +55,7 @@ describe('Payment Gateway Webhook Verification & Incomplete Payload Rejection', 
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-sfpy-signature': forgedSig,
+        'x-easypaisa-signature': forgedSig,
       },
       body: payload,
     });
@@ -68,9 +68,8 @@ describe('Payment Gateway Webhook Verification & Incomplete Payload Rejection', 
   it('should reject incomplete payload missing trackerToken with HTTP 400 Bad Request', async () => {
     const incompletePayload = JSON.stringify({
       data: {
-        // missing token / trackerToken
-        ref: 'TXN-NO-TRACKER',
-        amount: 500,
+        ref: 'TID-NO-TRACKER',
+        amount: 700,
         currency: 'PKR',
       },
     });
@@ -80,7 +79,7 @@ describe('Payment Gateway Webhook Verification & Incomplete Payload Rejection', 
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-sfpy-signature': sig,
+        'x-easypaisa-signature': sig,
       },
       body: incompletePayload,
     });
@@ -94,9 +93,8 @@ describe('Payment Gateway Webhook Verification & Incomplete Payload Rejection', 
   it('should reject incomplete payload missing amount with HTTP 400 Bad Request', async () => {
     const incompletePayload = JSON.stringify({
       data: {
-        token: 'track_test_no_amount',
-        ref: 'TXN-NO-AMOUNT',
-        // missing amount
+        token: 'ep_test_no_amount',
+        ref: 'TID-NO-AMOUNT',
         currency: 'PKR',
       },
     });
@@ -106,7 +104,7 @@ describe('Payment Gateway Webhook Verification & Incomplete Payload Rejection', 
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-sfpy-signature': sig,
+        'x-easypaisa-signature': sig,
       },
       body: incompletePayload,
     });
@@ -120,10 +118,9 @@ describe('Payment Gateway Webhook Verification & Incomplete Payload Rejection', 
   it('should reject incomplete payload missing currency with HTTP 400 Bad Request', async () => {
     const incompletePayload = JSON.stringify({
       data: {
-        token: 'track_test_no_currency',
-        ref: 'TXN-NO-CURRENCY',
-        amount: 500,
-        // missing currency
+        token: 'ep_test_no_currency',
+        ref: 'TID-NO-CURRENCY',
+        amount: 700,
       },
     });
 
@@ -132,7 +129,7 @@ describe('Payment Gateway Webhook Verification & Incomplete Payload Rejection', 
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-sfpy-signature': sig,
+        'x-easypaisa-signature': sig,
       },
       body: incompletePayload,
     });
@@ -146,9 +143,8 @@ describe('Payment Gateway Webhook Verification & Incomplete Payload Rejection', 
   it('should reject incomplete payload missing transactionReference with HTTP 400 Bad Request', async () => {
     const incompletePayload = JSON.stringify({
       data: {
-        token: 'track_test_no_ref',
-        // missing ref
-        amount: 500,
+        token: 'ep_test_no_ref',
+        amount: 700,
         currency: 'PKR',
       },
     });
@@ -158,7 +154,7 @@ describe('Payment Gateway Webhook Verification & Incomplete Payload Rejection', 
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-sfpy-signature': sig,
+        'x-easypaisa-signature': sig,
       },
       body: incompletePayload,
     });

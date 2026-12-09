@@ -208,7 +208,8 @@ describe('Real Route Authorization, RBAC & Tenant Boundary Isolation', () => {
     });
     assert.strictEqual(resA.status, 200, 'Authenticated tenant must access connectivity diagnostics');
     const data = await resA.json();
-    assert.ok(typeof data.isOfflineMode === 'boolean');
+    assert.ok(typeof data.isDevelopment === 'boolean');
+    assert.ok(typeof data.easypaisaAutoVerifyAvailable === 'boolean');
   });
 
   it('should enforce HTTP 402 paywall on business routes when subscription is SUSPENDED', async () => {

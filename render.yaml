@@ -17,22 +17,14 @@ services:
         generateValue: true
       - key: CLIENT_ORIGIN
         sync: false
-      - key: SAFEPAY_ENV
-        value: production
-      - key: SAFEPAY_API_KEY
-        sync: false
-      - key: SAFEPAY_SECRET_KEY
-        sync: false
-      - key: SAFEPAY_WEBHOOK_SECRET
-        sync: false
       - key: EASYPAISA_ACCOUNT_NUMBER
         value: "+92 3319300535"
       - key: EASYPAISA_ACCOUNT_TITLE
         value: HQ Smart Inventory
+      - key: EASYPAISA_WEBHOOK_SECRET
+        generateValue: true
       - key: VENDOR_ADMIN_KEY
         generateValue: true
-      - key: VENDOR_PUBLIC_KEY
-        sync: false
       - key: SMTP_HOST
         sync: false
       - key: SMTP_USER
