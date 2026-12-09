@@ -39,8 +39,10 @@ export default function Subscription({ onStatusUpdate }) {
       setSub(subRes.data);
       setPayments(pmtRes.data);
       setRenewalMethod(subRes.data.renewalMethod || 'MANUAL');
-      if (subRes.data.planTier && subRes.data.planTier !== 'ENTERPRISE') {
+      if (subRes.data.planTier === 'STARTER') {
         setSelectedTier(subRes.data.planTier);
+      } else {
+        setSelectedTier('STARTER');
       }
       const latestPending = (pmtRes.data || []).find(p => p.status === 'PENDING' && p.gateway === 'EASYPAISA');
       setPendingPayment(latestPending || null);
@@ -179,7 +181,7 @@ export default function Subscription({ onStatusUpdate }) {
 
   const availablePlans = sub?.plans || [
     { tier: 'STARTER', name: 'HQ Starter Wholesale Suite', pricePKR: 500, available: true, comingSoon: false },
-    { tier: 'GROWTH', name: 'HQ Growth Multi-Warehouse', pricePKR: 700, available: true, comingSoon: false },
+    { tier: 'GROWTH', name: 'HQ Growth Multi-Warehouse', pricePKR: 700, available: false, comingSoon: true, statusLabel: 'Coming Soon' },
     { tier: 'ENTERPRISE', name: 'HQ Enterprise Wholesale Suite', pricePKR: null, available: false, comingSoon: true, statusLabel: 'Coming Soon' },
   ];
   const activePlan = availablePlans.find(p => p.tier === selectedTier && p.available) || availablePlans[0];
@@ -401,7 +403,7 @@ export default function Subscription({ onStatusUpdate }) {
           </div>
 
           <div style={{ marginTop: '1.25rem', padding: '0.75rem', backgroundColor: '#f8fafc', borderRadius: '0.375rem', fontSize: '0.78rem', color: '#475569' }}>
-            <strong>Enterprise Plan:</strong> Coming soon — Starter (PKR 500) and Growth (PKR 700) are live now via Easypaisa Pay.
+            <strong>Plans:</strong> Starter (PKR 500/month) is live now via Easypaisa Pay. Growth and Enterprise plans are coming soon.
           </div>
         </div>
       </div>
@@ -414,7 +416,7 @@ export default function Subscription({ onStatusUpdate }) {
               Pay via Easypaisa Mobile Account
             </h3>
             <p style={{ margin: '0.25rem 0 0 0', fontSize: '0.84rem', color: '#475569' }}>
-              Send exactly <strong>PKR {activePlan.pricePKR.toLocaleString()}</strong> for <strong>{activePlan.name}</strong> using Easypaisa App or <code>*786#</code>, then submit your Transaction ID (TID) for automatic verification.
+              Send <strong>PKR {activePlan.pricePKR.toLocaleString()}</strong> for <strong>{activePlan.name}</strong> from your Easypaisa App to the account below, then submit your Transaction ID (TID) for automatic verification.
             </p>
           </div>
           <div style={{ padding: '0.6rem 0.9rem', backgroundColor: '#ecfdf5', border: '1px solid #6ee7b7', borderRadius: '0.375rem', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>

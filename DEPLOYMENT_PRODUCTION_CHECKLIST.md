@@ -30,6 +30,6 @@ Copy [`server/.env.example`](file:///c:/Users/HP/hq-inventory/server/.env.exampl
 ## 4. Post-Deploy Smoke Checks
 - `GET /api/health` returns `200 OK` with `{ ok: true, database: "connected" }`.
 - `GET /` serves the React SPA (`client/dist/index.html`).
-- Register a test organization at `/`: confirm 14-day `TRIAL` banner, Starter (`PKR 500`), Growth (`PKR 700`), Enterprise (`Coming Soon`), and Easypaisa account `+92 3319300535`.
+- Register a test organization at `/`: confirm 14-day `TRIAL` banner, Starter (`PKR 500`), Growth (`Coming Soon`), Enterprise (`Coming Soon`), and Easypaisa account `+92 3319300535`.
 - Connect your Easypaisa SMS-forwarder or webhook to `POST /api/subscription/easypaisa-sms-webhook` (or `POST /api/subscription/webhook`) for zero-touch automatic payment activation.
 - Run `npm --prefix server test` before every release tag.

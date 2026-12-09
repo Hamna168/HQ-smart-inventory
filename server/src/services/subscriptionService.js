@@ -29,14 +29,15 @@ export const SUBSCRIPTION_PLANS = {
     id: 'GROWTH_WHOLESALE_MONTHLY',
     name: 'HQ Growth Multi-Warehouse',
     pricePKR: 700,
-    available: true,
-    comingSoon: false,
+    available: false,
+    comingSoon: true,
+    statusLabel: 'Coming Soon',
     maxUsers: 25,
     maxWarehouses: 10,
     features: [
       'Up to 10 Warehouses & 25 Team Users',
       'Inter-Warehouse Transfers & Bulk CSV Import',
-      'Automated Overdue Credit Holds',
+      'Coming Soon',
     ],
   },
   ENTERPRISE: {
@@ -64,7 +65,7 @@ export function getEasypaisaMerchantAccount() {
     provider: 'EASYPAISA',
     accountNumber,
     accountTitle,
-    instructions: `Send the exact PKR plan amount via Easypaisa App or *786# to ${accountNumber} (${accountTitle}), then enter your Transaction ID (TID) below for automatic verification.`,
+    instructions: `Send the exact PKR plan amount via the Easypaisa App to ${accountNumber} (${accountTitle}), then enter your Transaction ID (TID) below for automatic verification.`,
   };
 }
 

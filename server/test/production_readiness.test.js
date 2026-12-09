@@ -62,19 +62,30 @@ describe('Production Deployment Readiness: Plans, Easypaisa Auto-Verification & 
     assert.strictEqual(expiredTrial.getComputedStatus(), 'SUSPENDED');
   });
 
-  it('should enforce Starter PKR 500, Growth PKR 700, and mark Enterprise as Coming Soon', async () => {
+  it('should enforce Starter PKR 500 and mark Growth (PKR 700) and Enterprise as Coming Soon', async () => {
     assert.strictEqual(SUBSCRIPTION_PLANS.STARTER.pricePKR, 500);
     assert.strictEqual(SUBSCRIPTION_PLANS.STARTER.available, true);
 
     assert.strictEqual(SUBSCRIPTION_PLANS.GROWTH.pricePKR, 700);
-    assert.strictEqual(SUBSCRIPTION_PLANS.GROWTH.available, true);
+    assert.strictEqual(SUBSCRIPTION_PLANS.GROWTH.available, false);
+    assert.strictEqual(SUBSCRIPTION_PLANS.GROWTH.comingSoon, true);
 
     assert.strictEqual(SUBSCRIPTION_PLANS.ENTERPRISE.available, false);
     assert.strictEqual(SUBSCRIPTION_PLANS.ENTERPRISE.comingSoon, true);
 
-    assert.strictEqual(resolvePlan('GROWTH').id, 'GROWTH_WHOLESALE_MONTHLY');
+    assert.strictEqual(resolvePlan('STARTER').id, 'STARTER_WHOLESALE_MONTHLY');
+    assert.strictEqual(resolvePlan('GROWTH').tier, 'STARTER');
     assert.strictEqual(resolvePlan('ENTERPRISE').tier, 'STARTER');
     assert.strictEqual(resolvePlan('UNKNOWN_TIER').tier, 'STARTER');
+
+    await assert.rejects(
+      () => submitEasypaisaPayment({
+        organizationId: new mongoose.Types.ObjectId(),
+        planTier: 'GROWTH',
+        transactionReference: 'EP-GRW-123456',
+      }),
+      /coming soon/i
+    );
 
     await assert.rejects(
       () => submitEasypaisaPayment({
@@ -107,7 +118,7 @@ describe('Production Deployment Readiness: Plans, Easypaisa Auto-Verification & 
     assert.strictEqual(upBody.database, 'connected');
   });
 
-  it('should configure Easypaisa Pay to +92 3319300535 and automatically verify Growth PKR 700 payments', async () => {
+  it('should configure Easypaisa Pay to +92 3319300535 and automatically verify Starter PKR 500 payments', async () => {
     const merchant = getEasypaisaMerchantAccount();
     assert.strictEqual(merchant.provider, 'EASYPAISA');
     assert.strictEqual(merchant.accountNumber, '+92 3319300535');
@@ -127,9 +138,9 @@ describe('Production Deployment Readiness: Plans, Easypaisa Auto-Verification & 
     const mockSub = {
       _id: subId,
       organizationId: orgId,
-      planTier: 'GROWTH',
+      planTier: 'STARTER',
       status: 'TRIAL',
-      amount: 700,
+      amount: 500,
       currentPeriodEnd: new Date(Date.now() + 86400000),
       gracePeriodEnd: new Date(Date.now() + 4 * 86400000),
       auditTrail: [],
@@ -138,8 +149,8 @@ describe('Production Deployment Readiness: Plans, Easypaisa Auto-Verification & 
 
     const mockReceipt = {
       _id: new mongoose.Types.ObjectId(),
-      transactionReference: 'EP-TID-700-AUTO',
-      amount: 700,
+      transactionReference: 'EP-TID-500-AUTO',
+      amount: 500,
       currency: 'PKR',
       receiverAccount: '+92 3319300535',
       senderAccount: '+92 3001234567',
@@ -167,19 +178,19 @@ describe('Production Deployment Readiness: Plans, Easypaisa Auto-Verification & 
     try {
       const result = await submitEasypaisaPayment({
         organizationId: orgId,
-        planTier: 'GROWTH',
-        transactionReference: 'EP-TID-700-AUTO',
+        planTier: 'STARTER',
+        transactionReference: 'EP-TID-500-AUTO',
         senderAccount: '+92 300 1234567',
       });
 
-      assert.strictEqual(result.amount, 700);
+      assert.strictEqual(result.amount, 500);
       assert.strictEqual(result.easypaisaAccount.accountNumber, '+92 3319300535');
       assert.strictEqual(result.autoVerified, true);
       assert.strictEqual(result.status, 'SUCCESS');
       assert.strictEqual(receiptSaved, true);
       assert.strictEqual(mockReceipt.consumed, true);
       assert.strictEqual(savedSub.status, 'ACTIVE');
-      assert.strictEqual(savedSub.amount, 700);
+      assert.strictEqual(savedSub.amount, 500);
 
       // Verify operator fallback & ingest helper exports remain functional
       assert.strictEqual(typeof verifyEasypaisaPayment, 'function');
