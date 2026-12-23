@@ -38,8 +38,8 @@ router.post('/login', loginLimiter, async (req, res, next) => {
       return res.status(401).json({ message: 'Invalid email or password' });
     }
 
-    // Ensure user is tied to an organization
-    if (!user.organizationId) {
+    // Ensure ERP users (not Marketplace Buyers) are tied to an organization
+    if (!user.organizationId && user.role !== 'Buyer') {
       const defaultOrg = await getDefaultOrganization();
       user.organizationId = defaultOrg._id;
       await user.save();
@@ -51,7 +51,7 @@ router.post('/login', loginLimiter, async (req, res, next) => {
         role: user.role,
         name: user.name,
         email: user.email,
-        organizationId: user.organizationId,
+        organizationId: user.organizationId || null,
       },
       process.env.JWT_SECRET,
       { expiresIn: '8h' }
@@ -66,7 +66,7 @@ router.post('/login', loginLimiter, async (req, res, next) => {
 
     await logAudit({
       req,
-      organizationId: user.organizationId,
+      organizationId: user.organizationId || null,
       performedBy: user.id,
       userName: user.name,
       userEmail: user.email,
@@ -76,15 +76,19 @@ router.post('/login', loginLimiter, async (req, res, next) => {
       summary: `User ${user.name} logged in successfully`,
     });
 
-    const org = await Organization.findById(user.organizationId);
+    const org = user.organizationId ? await Organization.findById(user.organizationId) : null;
 
     res.json({
       id: user.id,
       name: user.name,
       email: user.email,
       role: user.role,
-      organizationId: user.organizationId,
+      organizationId: user.organizationId || null,
       organizationName: org?.name || '',
+      phone: user.phone || '',
+      city: user.city || '',
+      businessName: user.businessName || '',
+      savedWholesalers: user.savedWholesalers || [],
       organization: org ? {
         _id: org._id,
         name: org.name,
@@ -97,7 +101,123 @@ router.post('/login', loginLimiter, async (req, res, next) => {
         phone: org.phone,
         logoUrl: org.logoUrl,
         address: org.address,
+        marketplaceProfile: org.marketplaceProfile,
       } : null,
+    });
+  } catch (e) { next(e); }
+});
+
+// POST /api/auth/register-buyer - Public signup for Marketplace Buyers (no ERP organization created)
+const registerBuyerSchema = z.object({
+  name: z.string().trim().min(2, 'Full name must be at least 2 characters'),
+  email: z.string().trim().email('Please enter a valid email address'),
+  password: z.string().min(8, 'Password must be at least 8 characters'),
+  phone: z.string().trim().max(30).optional().default(''),
+  city: z.string().trim().max(60).optional().default(''),
+  businessName: z.string().trim().max(100).optional().default(''),
+});
+
+router.post('/register-buyer', loginLimiter, async (req, res, next) => {
+  try {
+    const { name, email, password, phone, city, businessName } = registerBuyerSchema.parse(req.body);
+    const normalizedEmail = email.toLowerCase();
+
+    const existingUser = await User.findOne({ email: normalizedEmail });
+    if (existingUser) {
+      return res.status(409).json({ message: 'An account with this email already exists.' });
+    }
+
+    const passwordHash = await bcrypt.hash(password, 12);
+    const user = await User.create({
+      name,
+      email: normalizedEmail,
+      passwordHash,
+      role: 'Buyer',
+      organizationId: null,
+      phone,
+      city,
+      businessName,
+      isActive: true,
+    });
+
+    const token = jwt.sign(
+      {
+        sub: user.id,
+        role: user.role,
+        name: user.name,
+        email: user.email,
+        organizationId: null,
+      },
+      process.env.JWT_SECRET,
+      { expiresIn: '8h' }
+    );
+
+    res.cookie('token', token, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'strict',
+      maxAge: 8 * 60 * 60 * 1000,
+    });
+
+    res.status(201).json({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      organizationId: null,
+      phone: user.phone || '',
+      city: user.city || '',
+      businessName: user.businessName || '',
+      savedWholesalers: user.savedWholesalers || [],
+    });
+  } catch (e) {
+    if (e?.code === 11000) {
+      return res.status(409).json({ message: 'An account with this email already exists.' });
+    }
+    next(e);
+  }
+});
+
+// PUT /api/auth/profile - Update current user's buyer profile
+router.put('/profile', requireAuth, async (req, res, next) => {
+  try {
+    const schema = z.object({
+      name: z.string().trim().min(2).optional(),
+      phone: z.string().trim().max(30).optional(),
+      city: z.string().trim().max(60).optional(),
+      businessName: z.string().trim().max(100).optional(),
+      toggleSavedWholesalerId: z.string().optional(),
+    });
+    const data = schema.parse(req.body || {});
+    const user = await User.findById(req.user.id);
+    if (!user) return res.status(404).json({ message: 'User not found' });
+
+    if (data.name !== undefined) user.name = data.name;
+    if (data.phone !== undefined) user.phone = data.phone;
+    if (data.city !== undefined) user.city = data.city;
+    if (data.businessName !== undefined) user.businessName = data.businessName;
+
+    if (data.toggleSavedWholesalerId) {
+      const targetId = String(data.toggleSavedWholesalerId);
+      const current = (user.savedWholesalers || []).map(String);
+      if (current.includes(targetId)) {
+        user.savedWholesalers = user.savedWholesalers.filter(id => String(id) !== targetId);
+      } else {
+        user.savedWholesalers = [...(user.savedWholesalers || []), targetId];
+      }
+    }
+
+    await user.save();
+
+    res.json({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      phone: user.phone || '',
+      city: user.city || '',
+      businessName: user.businessName || '',
+      savedWholesalers: user.savedWholesalers || [],
     });
   } catch (e) { next(e); }
 });
@@ -397,7 +517,7 @@ router.get('/me', requireAuth, async (req, res, next) => {
     let orgData = null;
     let subData = null;
 
-    if (u.organizationId) {
+    if (u.organizationId && u.role !== 'Buyer') {
       const org = await Organization.findById(u.organizationId);
       if (org) {
         orgName = org.name;
@@ -413,6 +533,7 @@ router.get('/me', requireAuth, async (req, res, next) => {
           phone: org.phone,
           logoUrl: org.logoUrl,
           address: org.address,
+          marketplaceProfile: org.marketplaceProfile,
         };
       }
       const sub = await getOrCreateSubscription(u.organizationId);
@@ -432,10 +553,14 @@ router.get('/me', requireAuth, async (req, res, next) => {
       name: u.name,
       email: u.email,
       role: u.role,
-      organizationId: u.organizationId,
+      organizationId: u.organizationId || null,
       organizationName: orgName,
       organization: orgData,
       subscription: subData,
+      phone: u.phone || '',
+      city: u.city || '',
+      businessName: u.businessName || '',
+      savedWholesalers: u.savedWholesalers || [],
     });
   } catch (e) { next(e); }
 });

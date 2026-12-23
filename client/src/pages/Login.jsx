@@ -6,9 +6,11 @@ export default function Login({ onLoggedIn }) {
   const params = new URLSearchParams(window.location.search);
   const initialResetToken = params.get('token') || params.get('resetToken') || '';
   const isResetRoute = window.location.pathname === '/reset-password' || Boolean(initialResetToken);
-  const [mode, setMode] = useState(isResetRoute ? 'reset' : 'login'); // 'login' | 'register' | 'forgot' | 'reset'
+  const [mode, setMode] = useState(isResetRoute ? 'reset' : 'login'); // 'login' | 'register' | 'buyer-register' | 'forgot' | 'reset'
   const [name, setName] = useState('');
   const [organizationName, setOrganizationName] = useState('');
+  const [buyerCity, setBuyerCity] = useState('');
+  const [buyerBusiness, setBuyerBusiness] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [resetToken, setResetToken] = useState(initialResetToken);
@@ -65,6 +67,15 @@ export default function Login({ onLoggedIn }) {
           organizationName: organizationName.trim(),
           email: email.trim(),
           password,
+        });
+        onLoggedIn(data);
+      } else if (mode === 'buyer-register') {
+        const { data } = await api.post('/auth/register-buyer', {
+          name: name.trim(),
+          email: email.trim(),
+          password,
+          city: buyerCity.trim(),
+          businessName: buyerBusiness.trim(),
         });
         onLoggedIn(data);
       } else if (mode === 'login') {
@@ -144,7 +155,7 @@ export default function Login({ onLoggedIn }) {
             />
           </div>
 
-          {(mode === 'login' || mode === 'register') && (
+          {(mode === 'login' || mode === 'register' || mode === 'buyer-register') && (
             <div style={{ display: 'flex', borderBottom: '1px solid #e2e8f0', marginBottom: '1.25rem' }}>
               <button
                 type="button"
@@ -178,23 +189,77 @@ export default function Login({ onLoggedIn }) {
               >
                 Sign up
               </button>
+              <button
+                type="button"
+                onClick={() => { setMode('buyer-register'); setError(''); setInfo(''); }}
+                style={{
+                  flex: 1,
+                  padding: '0.625rem',
+                  border: 'none',
+                  background: 'none',
+                  borderBottom: mode === 'buyer-register' ? '2px solid #4f46e5' : '2px solid transparent',
+                  fontWeight: mode === 'buyer-register' ? '700' : '500',
+                  color: mode === 'buyer-register' ? '#4f46e5' : '#64748b',
+                  cursor: 'pointer',
+                  fontSize: '0.84rem',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                Find Wholesalers
+              </button>
             </div>
           )}
 
           <h2>
             {mode === 'register' && 'Create Your Business Account'}
+            {mode === 'buyer-register' && 'Join as a Wholesale Buyer'}
             {mode === 'login' && 'Welcome back'}
             {mode === 'forgot' && 'Reset Your Password'}
             {mode === 'reset' && 'Set a New Password'}
           </h2>
           <p className="login-subtitle">
             {mode === 'register' && 'Start with a 14-day full-access free trial. No credit card required.'}
+            {mode === 'buyer-register' && 'Discover verified Pakistani wholesalers and chat directly — 100% free for buyers.'}
             {mode === 'login' && 'Sign in to continue to your workspace'}
             {mode === 'forgot' && 'Enter your account email to receive a 30-minute reset link'}
             {mode === 'reset' && 'Enter your reset token and choose a new password (8+ characters)'}
           </p>
 
           <form onSubmit={submit} className="login-form">
+            {mode === 'buyer-register' && (
+              <>
+                <div className="login-field">
+                  <label>Full Name</label>
+                  <input
+                    type="text"
+                    value={name}
+                    onChange={e => setName(e.target.value)}
+                    placeholder="e.g. Aisha Khan"
+                    minLength={2}
+                    required
+                  />
+                </div>
+                <div className="login-field">
+                  <label>Online Store / Business Name (Optional)</label>
+                  <input
+                    type="text"
+                    value={buyerBusiness}
+                    onChange={e => setBuyerBusiness(e.target.value)}
+                    placeholder="e.g. Aisha Boutique"
+                  />
+                </div>
+                <div className="login-field">
+                  <label>City</label>
+                  <input
+                    type="text"
+                    value={buyerCity}
+                    onChange={e => setBuyerCity(e.target.value)}
+                    placeholder="e.g. Peshawar"
+                  />
+                </div>
+              </>
+            )}
+
             {mode === 'register' && (
               <>
                 <div className="login-field">
@@ -222,7 +287,7 @@ export default function Login({ onLoggedIn }) {
               </>
             )}
 
-            {(mode === 'login' || mode === 'register' || mode === 'forgot') && (
+            {(mode === 'login' || mode === 'register' || mode === 'buyer-register' || mode === 'forgot') && (
               <div className="login-field">
                 <label>Email address</label>
                 <input
@@ -235,7 +300,7 @@ export default function Login({ onLoggedIn }) {
               </div>
             )}
 
-            {(mode === 'login' || mode === 'register') && (
+            {(mode === 'login' || mode === 'register' || mode === 'buyer-register') && (
               <div className="login-field">
                 <label>Password</label>
                 <input
@@ -243,7 +308,7 @@ export default function Login({ onLoggedIn }) {
                   value={password}
                   onChange={e => setPassword(e.target.value)}
                   placeholder="••••••••"
-                  minLength={mode === 'register' ? 8 : 1}
+                  minLength={mode === 'login' ? 1 : 8}
                   required
                 />
               </div>
@@ -296,6 +361,7 @@ export default function Login({ onLoggedIn }) {
             <button type="submit" className="login-submit" disabled={loading}>
               {loading ? 'Please wait...' : (
                 mode === 'register' ? 'Start 14-Day Free Trial' :
+                mode === 'buyer-register' ? 'Create Buyer Account' :
                 mode === 'forgot' ? 'Send Reset Instructions' :
                 mode === 'reset' ? 'Update Password' : 'Sign in'
               )}

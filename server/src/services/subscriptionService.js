@@ -11,6 +11,8 @@ const TRIAL_DAYS = 14;
 const GRACE_DAYS = 3;
 const DEFAULT_EASYPAISA_NUMBER = '+92 3319300535';
 
+const GROWTH_PRICE_PKR = Number(process.env.GROWTH_PLAN_PRICE_PKR) || 1500;
+
 export const SUBSCRIPTION_PLANS = {
   STARTER: {
     tier: 'STARTER',
@@ -30,17 +32,18 @@ export const SUBSCRIPTION_PLANS = {
   GROWTH: {
     tier: 'GROWTH',
     id: 'GROWTH_B2B_MONTHLY',
-    name: 'Growth Multi-Warehouse Suite',
-    pricePKR: 700,
-    available: false,
-    comingSoon: true,
-    statusLabel: 'Coming Soon',
-    maxUsers: 25,
-    maxWarehouses: 10,
+    name: 'Growth B2B & Marketplace Suite',
+    pricePKR: GROWTH_PRICE_PKR,
+    available: true,
+    comingSoon: false,
+    maxUsers: 15,
+    maxWarehouses: 5,
     features: [
-      'Up to 10 Warehouses & 25 Team Users',
-      'Inter-Warehouse Transfers & Bulk CSV Import',
-      'Coming Soon',
+      'Everything in Starter B2B Suite',
+      'Up to 5 Warehouses & 15 Team Users',
+      'Public Listing in Wholesaler Discovery Directory',
+      'Direct Buyer-to-Wholesaler Chat & Wholesale Inquiries',
+      'Wholesaler Storefront Profile (Categories, City, MOQ & Catalog)',
     ],
   },
   ENTERPRISE: {

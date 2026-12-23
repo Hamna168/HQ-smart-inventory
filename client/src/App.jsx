@@ -20,6 +20,9 @@ const InventoryLedger = lazy(() => import('./pages/InventoryLedger'));
 const Subscription = lazy(() => import('./pages/Subscription'));
 const Settings = lazy(() => import('./pages/Settings'));
 const BatchToProfit = lazy(() => import('./pages/BatchToProfit'));
+const BuyerPortal = lazy(() => import('./pages/BuyerPortal'));
+const WholesalerListing = lazy(() => import('./pages/WholesalerListing'));
+const MarketplaceChat = lazy(() => import('./pages/MarketplaceChat'));
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -105,6 +108,18 @@ export default function App() {
     }
   }} />;
 
+  if (user.role === 'Buyer') {
+    return (
+      <Suspense fallback={<div style={styles.loadingContainer}>Loading Buyer Portal...</div>}>
+        <BuyerPortal
+          user={user}
+          onUserUpdate={setUser}
+          onLogout={logout}
+        />
+      </Suspense>
+    );
+  }
+
   const isSuspended = subscription && !subscription.hasActiveAccess;
   const inGracePeriod = subscription?.inGracePeriod;
   const inTrial = subscription?.status === 'TRIAL' && subscription?.hasActiveAccess;
@@ -128,6 +143,8 @@ export default function App() {
     'warehouse-ledger': 'Inventory Ledger & Audit',
     analytics: 'Reorder Intelligence',
     'batch-to-profit': 'Batch-to-Profit Intelligence',
+    'marketplace-listing': 'Wholesaler Listing & Storefront',
+    'buyer-messages': 'Buyer Inquiries & Messages',
     warehouses: 'Warehouses',
     users: 'Team & RBAC',
     audit: 'Audit Trail',
@@ -207,6 +224,16 @@ export default function App() {
           {(isOwnerOrAdmin || isAccountant) && (
             <button className={activeTab === 'batch-to-profit' ? 'nav-item active' : 'nav-item'} onClick={() => selectTab('batch-to-profit')}>
               Batch-to-Profit
+            </button>
+          )}
+          {isOwnerOrAdmin && (
+            <button className={activeTab === 'marketplace-listing' ? 'nav-item active' : 'nav-item'} onClick={() => selectTab('marketplace-listing')}>
+              Wholesaler Listing
+            </button>
+          )}
+          {(isOwnerOrAdmin || isSales) && (
+            <button className={activeTab === 'buyer-messages' ? 'nav-item active' : 'nav-item'} onClick={() => selectTab('buyer-messages')}>
+              Buyer Messages
             </button>
           )}
           <button className={activeTab === 'analytics' ? 'nav-item active' : 'nav-item'} onClick={() => selectTab('analytics')}>
@@ -294,6 +321,12 @@ export default function App() {
             {activeTab === 'sales-orders' && <SalesOrders />}
             {activeTab === 'accounting' && <Accounting />}
             {activeTab === 'batch-to-profit' && (isOwnerOrAdmin || isAccountant) && <BatchToProfit />}
+            {activeTab === 'marketplace-listing' && isOwnerOrAdmin && (
+              <WholesalerListing onGoToBilling={() => selectTab('subscription')} />
+            )}
+            {activeTab === 'buyer-messages' && (isOwnerOrAdmin || isSales) && (
+              <MarketplaceChat currentUser={user} />
+            )}
             {activeTab === 'inventory' && <Products />}
             {activeTab === 'customers' && <Customers />}
             {activeTab === 'procurement' && <PurchaseOrders />}

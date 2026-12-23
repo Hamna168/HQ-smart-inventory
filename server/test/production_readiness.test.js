@@ -62,30 +62,21 @@ describe('Production Deployment Readiness: Plans, Easypaisa Auto-Verification & 
     assert.strictEqual(expiredTrial.getComputedStatus(), 'SUSPENDED');
   });
 
-  it('should enforce Starter PKR 500 and mark Growth (PKR 700) and Enterprise as Coming Soon', async () => {
+  it('should enforce Starter PKR 500, Growth PKR 1500 active, and Enterprise as Coming Soon', async () => {
     assert.strictEqual(SUBSCRIPTION_PLANS.STARTER.pricePKR, 500);
     assert.strictEqual(SUBSCRIPTION_PLANS.STARTER.available, true);
 
-    assert.strictEqual(SUBSCRIPTION_PLANS.GROWTH.pricePKR, 700);
-    assert.strictEqual(SUBSCRIPTION_PLANS.GROWTH.available, false);
-    assert.strictEqual(SUBSCRIPTION_PLANS.GROWTH.comingSoon, true);
+    assert.strictEqual(SUBSCRIPTION_PLANS.GROWTH.pricePKR, 1500);
+    assert.strictEqual(SUBSCRIPTION_PLANS.GROWTH.available, true);
+    assert.strictEqual(SUBSCRIPTION_PLANS.GROWTH.comingSoon, false);
 
     assert.strictEqual(SUBSCRIPTION_PLANS.ENTERPRISE.available, false);
     assert.strictEqual(SUBSCRIPTION_PLANS.ENTERPRISE.comingSoon, true);
 
     assert.strictEqual(resolvePlan('STARTER').id, 'STARTER_B2B_MONTHLY');
-    assert.strictEqual(resolvePlan('GROWTH').tier, 'STARTER');
+    assert.strictEqual(resolvePlan('GROWTH').tier, 'GROWTH');
     assert.strictEqual(resolvePlan('ENTERPRISE').tier, 'STARTER');
     assert.strictEqual(resolvePlan('UNKNOWN_TIER').tier, 'STARTER');
-
-    await assert.rejects(
-      () => submitEasypaisaPayment({
-        organizationId: new mongoose.Types.ObjectId(),
-        planTier: 'GROWTH',
-        transactionReference: 'EP-GRW-123456',
-      }),
-      /coming soon/i
-    );
 
     await assert.rejects(
       () => submitEasypaisaPayment({

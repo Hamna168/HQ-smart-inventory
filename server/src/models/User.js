@@ -10,9 +10,15 @@ const userSchema = new mongoose.Schema({
     enum: [
       'admin', 'manager', 'sales', 'accountant',
       'Admin', 'SuperAdmin', 'OrganizationOwner', 'WarehouseManager', 'SalesRepresentative', 'Accountant',
+      'Buyer',
     ],
     required: true,
   },
+  // Optional fields for Buyer / MarketplaceCustomer profiles
+  phone: { type: String, trim: true, default: '' },
+  city: { type: String, trim: true, default: '' },
+  businessName: { type: String, trim: true, default: '' },
+  savedWholesalers: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Organization' }],
   assignedWarehouseId: { type: mongoose.Schema.Types.ObjectId, ref: 'Warehouse' },
   isActive: { type: Boolean, default: true },
   resetPasswordTokenHash: { type: String, select: false },

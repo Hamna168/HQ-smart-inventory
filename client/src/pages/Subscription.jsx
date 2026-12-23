@@ -39,7 +39,7 @@ export default function Subscription({ onStatusUpdate }) {
       setSub(subRes.data);
       setPayments(pmtRes.data);
       setRenewalMethod(subRes.data.renewalMethod || 'MANUAL');
-      if (subRes.data.planTier === 'STARTER') {
+      if (['STARTER', 'GROWTH'].includes(subRes.data.planTier)) {
         setSelectedTier(subRes.data.planTier);
       } else {
         setSelectedTier('STARTER');
@@ -208,7 +208,7 @@ export default function Subscription({ onStatusUpdate }) {
 
   const availablePlans = sub?.plans || [
     { tier: 'STARTER', name: 'Starter B2B Suite', pricePKR: 500, available: true, comingSoon: false },
-    { tier: 'GROWTH', name: 'Growth Multi-Warehouse Suite', pricePKR: 700, available: false, comingSoon: true, statusLabel: 'Coming Soon' },
+    { tier: 'GROWTH', name: 'Growth B2B & Marketplace Suite', pricePKR: 1500, available: true, comingSoon: false },
     { tier: 'ENTERPRISE', name: 'Enterprise B2B Suite', pricePKR: null, available: false, comingSoon: true, statusLabel: 'Coming Soon' },
   ];
   const activePlan = availablePlans.find(p => p.tier === selectedTier && p.available) || availablePlans[0];
@@ -430,7 +430,7 @@ export default function Subscription({ onStatusUpdate }) {
           </div>
 
           <div style={{ marginTop: '1.25rem', padding: '0.75rem', backgroundColor: '#f8fafc', borderRadius: '0.375rem', fontSize: '0.78rem', color: '#475569' }}>
-            <strong>Plans:</strong> Starter (PKR 500/month) is live now via Easypaisa Pay. Growth and Enterprise plans are coming soon.
+            <strong>Plans:</strong> Starter (PKR 500/month) and Growth (PKR 1,500/month with Wholesaler Directory &amp; Buyer Chat) are live now via Easypaisa Pay. Enterprise is coming soon.
           </div>
         </div>
       </div>

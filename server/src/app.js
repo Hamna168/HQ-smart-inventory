@@ -27,7 +27,9 @@ import inventoryRoutes from './routes/inventory.js';
 import accountingRoutes from './routes/accounting.js';
 import subscriptionRoutes from './routes/subscription.js';
 import intelligenceRoutes from './routes/intelligence.js';
-import { requireAuth } from './middleware/auth.js';
+import marketplaceRoutes, { getMarketplaceProfileHandler, updateMarketplaceProfileHandler } from './routes/marketplace.js';
+import chatRoutes from './routes/chat.js';
+import { requireAuth, requireRole } from './middleware/auth.js';
 import { requireSubscription } from './middleware/checkSubscription.js';
 import { sanitizeInput } from './middleware/sanitize.js';
 import { validateProductionConfig } from './config/envValidator.js';
@@ -113,6 +115,10 @@ app.get('/api/health', (req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/subscription', subscriptionRoutes);
 app.use('/api/organizations', organizationRoutes);
+app.use('/api/marketplace', marketplaceRoutes);
+app.get('/api/organization/marketplace-profile', requireAuth, requireRole('OrganizationOwner', 'admin'), getMarketplaceProfileHandler);
+app.put('/api/organization/marketplace-profile', requireAuth, requireRole('OrganizationOwner', 'admin'), updateMarketplaceProfileHandler);
+app.use('/api/chat', requireAuth, chatRoutes);
 
 // Protected Enterprise Business APIs (Authenticated first, then gated by Subscription & 3-Day Grace Period)
 app.use('/api/products', requireAuth, requireSubscription, productRoutes);
