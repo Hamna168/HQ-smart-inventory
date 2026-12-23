@@ -18,6 +18,7 @@ const PurchaseOrders = lazy(() => import('./pages/PurchaseOrders'));
 const SalesOrders = lazy(() => import('./pages/SalesOrders'));
 const InventoryLedger = lazy(() => import('./pages/InventoryLedger'));
 const Subscription = lazy(() => import('./pages/Subscription'));
+const Settings = lazy(() => import('./pages/Settings'));
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -73,7 +74,11 @@ export default function App() {
     );
   }
 
-  if (!user) return <Login onLoggedIn={async (newUser) => {
+  const isResetPasswordPath =
+    typeof window !== 'undefined' &&
+    window.location.pathname === '/reset-password';
+
+  if (!user || isResetPasswordPath) return <Login onLoggedIn={async (newUser) => {
     setUser(newUser);
     if (newUser.organization) {
       setOrganization(newUser.organization);
@@ -124,6 +129,7 @@ export default function App() {
     warehouses: 'Warehouses',
     users: 'Team & RBAC',
     audit: 'Audit Trail',
+    settings: 'Organization Settings',
   };
 
   const selectTab = (tab) => {
@@ -201,6 +207,7 @@ export default function App() {
           {isAdminOrManager && <button className={activeTab === 'warehouses' ? 'nav-item active' : 'nav-item'} onClick={() => selectTab('warehouses')}>Warehouses</button>}
           {isAdminOrManager && <button className={activeTab === 'users' ? 'nav-item active' : 'nav-item'} onClick={() => selectTab('users')}>Team & RBAC</button>}
           {isAdminOrManager && <button className={activeTab === 'audit' ? 'nav-item active' : 'nav-item'} onClick={() => selectTab('audit')}>Audit Trail</button>}
+          {isOwnerOrAdmin && <button className={activeTab === 'settings' ? 'nav-item active' : 'nav-item'} onClick={() => selectTab('settings')}>Settings</button>}
         </nav>
       </aside>
 
@@ -287,6 +294,17 @@ export default function App() {
             {activeTab === 'warehouses' && <Warehouses />}
             {activeTab === 'users' && <Users currentUser={user} />}
             {activeTab === 'audit' && <AuditLogs />}
+            {activeTab === 'settings' && (
+              <Settings
+                currentUser={user}
+                onOrgDeleted={() => {
+                  setUser(null);
+                  setOrganization(null);
+                  setSubscription(null);
+                  setActiveTab('sales-orders');
+                }}
+              />
+            )}
           </Suspense>
         </main>
       </div>

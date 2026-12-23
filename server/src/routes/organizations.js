@@ -1,9 +1,36 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import mongoose from 'mongoose';
 import Organization from '../models/Organization.js';
-import { requireAuth, requireRole } from '../middleware/auth.js';
+import User from '../models/User.js';
+import Subscription from '../models/Subscription.js';
+import SubscriptionPayment from '../models/SubscriptionPayment.js';
+import PaymentWebhookLog from '../models/PaymentWebhookLog.js';
+import Warehouse from '../models/Warehouse.js';
+import Product from '../models/Product.js';
+import Category from '../models/Category.js';
+import Inventory from '../models/Inventory.js';
+import InventoryLedger from '../models/InventoryLedger.js';
+import StockMovement from '../models/StockMovement.js';
+import StockTransfer from '../models/StockTransfer.js';
+import Customer from '../models/Customer.js';
+import Supplier from '../models/Supplier.js';
+import SupplierPayment from '../models/SupplierPayment.js';
+import SupplierReturn from '../models/SupplierReturn.js';
+import PurchaseOrder from '../models/PurchaseOrder.js';
+import GoodsReceived from '../models/GoodsReceived.js';
+import SalesOrder from '../models/SalesOrder.js';
+import Sale from '../models/Sale.js';
+import Invoice from '../models/Invoice.js';
+import PaymentRecord from '../models/PaymentRecord.js';
+import RMA from '../models/RMA.js';
+import Account from '../models/Account.js';
+import JournalEntry from '../models/JournalEntry.js';
+import AuditLog from '../models/AuditLog.js';
+import { requireAuth, requireRole, requirePlatformAdmin, PLATFORM_ADMIN_ROLES } from '../middleware/auth.js';
 import { getDefaultOrganization, clearCachedOrganization } from '../services/organizationService.js';
 import { logAudit } from '../services/auditLogger.js';
+import { runInTransaction } from '../utils/withTransaction.js';
 
 const router = Router();
 
@@ -28,6 +55,14 @@ const updateOrgSchema = z.object({
     allowExceedCreditLimit: z.boolean().optional(),
     enforceStrictCreditHold: z.boolean().optional(),
   }).optional(),
+});
+
+// GET /api/organizations - List all organizations (Platform SuperAdmin / Admin only)
+router.get('/', requireAuth, requirePlatformAdmin, async (req, res, next) => {
+  try {
+    const orgs = await Organization.find({}).sort({ createdAt: -1 }).lean();
+    res.json(orgs);
+  } catch (e) { next(e); }
 });
 
 // GET /api/organizations/current - Fetch active tenant profile
@@ -82,7 +117,7 @@ router.put('/current', requireAuth, requireRole('OrganizationOwner', 'admin'), a
       action: 'ORGANIZATION_UPDATED',
       entityType: 'Organization',
       entityId: org._id,
-      summary: `Organization settings updated by ${req.user.name || 'Admin'}`,
+      summary: `Organization settings updated by ${req.user.name || 'Owner'}`,
       changes: {
         before: {
           name: previousState.name,
@@ -101,6 +136,101 @@ router.put('/current', requireAuth, requireRole('OrganizationOwner', 'admin'), a
 
     res.json(org);
   } catch (e) { next(e); }
+});
+
+// DELETE /api/organizations/:id - Safe cascading deletion inside a MongoDB ACID transaction
+router.delete('/:id', requireAuth, async (req, res, next) => {
+  try {
+    const targetId = req.params.id;
+    if (!mongoose.Types.ObjectId.isValid(targetId)) {
+      return res.status(400).json({ message: 'Invalid organization ID.' });
+    }
+
+    const isPlatformAdmin = PLATFORM_ADMIN_ROLES.includes(req.user.role);
+    const isSelfOwner =
+      req.user.role === 'OrganizationOwner' &&
+      String(req.user.organizationId) === String(targetId);
+
+    if (!isPlatformAdmin && !isSelfOwner) {
+      return res.status(403).json({
+        message: 'Forbidden: Only Platform Admin or the OrganizationOwner of this organization may delete it.',
+      });
+    }
+
+    const org = await Organization.findById(targetId);
+    if (!org) {
+      return res.status(404).json({ message: 'Organization not found.' });
+    }
+
+    // Protect the platform owner's account/organization from accidental deletion
+    const containsPlatformAdmin = await User.exists({
+      organizationId: org._id,
+      role: { $in: PLATFORM_ADMIN_ROLES },
+    });
+    if (containsPlatformAdmin) {
+      return res.status(403).json({
+        message: 'Forbidden: Cannot delete an organization that hosts a Platform Admin account.',
+      });
+    }
+
+    const orgFilter = { organizationId: org._id };
+    const orgIdObj = org._id;
+
+    await runInTransaction(async (session) => {
+      const opts = session ? { session } : {};
+
+      await Promise.all([
+        User.deleteMany(orgFilter, opts),
+        Subscription.deleteMany(orgFilter, opts),
+        SubscriptionPayment.deleteMany(orgFilter, opts),
+        PaymentWebhookLog.deleteMany(orgFilter, opts),
+        Warehouse.deleteMany(orgFilter, opts),
+        Product.deleteMany(orgFilter, opts),
+        Category.deleteMany(orgFilter, opts),
+        Inventory.deleteMany(orgFilter, opts),
+        StockMovement.deleteMany(orgFilter, opts),
+        StockTransfer.deleteMany(orgFilter, opts),
+        Customer.deleteMany({ $or: [{ organizationId: orgIdObj }, { organization: orgIdObj }] }, opts),
+        Supplier.deleteMany(orgFilter, opts),
+        SupplierPayment.deleteMany(orgFilter, opts),
+        SupplierReturn.deleteMany(orgFilter, opts),
+        PurchaseOrder.deleteMany(orgFilter, opts),
+        GoodsReceived.deleteMany(orgFilter, opts),
+        SalesOrder.deleteMany(orgFilter, opts),
+        Sale.deleteMany(orgFilter, opts),
+        Invoice.deleteMany(orgFilter, opts),
+        PaymentRecord.deleteMany(orgFilter, opts),
+        RMA.deleteMany(orgFilter, opts),
+        Account.deleteMany(orgFilter, opts),
+        JournalEntry.deleteMany(orgFilter, opts),
+        // Immutable collections: use native collection deleteMany strictly for authorized org teardown
+        InventoryLedger.collection.deleteMany(orgFilter, opts),
+        AuditLog.collection.deleteMany({ $or: [{ organizationId: orgIdObj }, { organization: orgIdObj }] }, opts),
+      ]);
+
+      await Organization.deleteOne({ _id: orgIdObj }, opts);
+    });
+
+    clearCachedOrganization();
+
+    if (isSelfOwner) {
+      res.clearCookie('token', {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'strict',
+      });
+    }
+
+    res.json({
+      ok: true,
+      deletedOrganizationId: String(orgIdObj),
+      deletedOrganizationName: org.name,
+      loggedOut: isSelfOwner,
+      message: `Organization "${org.name}" and all associated records were permanently deleted.`,
+    });
+  } catch (e) {
+    next(e);
+  }
 });
 
 export default router;

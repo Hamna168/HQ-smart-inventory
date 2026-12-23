@@ -266,20 +266,29 @@ router.post('/forgot-password', loginLimiter, async (req, res, next) => {
     let devResetToken;
 
     if (user) {
-      const rawToken = crypto.randomBytes(24).toString('hex');
+      const rawToken = crypto.randomBytes(32).toString('hex');
       const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
 
       user.resetPasswordTokenHash = tokenHash;
       user.resetPasswordExpiresAt = new Date(Date.now() + 30 * 60 * 1000);
       await user.save();
 
-      const clientOrigin = (process.env.CLIENT_ORIGIN || 'http://localhost:5173').split(',')[0].trim();
-      await sendPasswordResetEmail({
+      const frontendBase = (process.env.FRONTEND_URL || process.env.CLIENT_ORIGIN || 'http://localhost:5173')
+        .split(',')[0]
+        .trim()
+        .replace(/\/+$/, '');
+      const resetUrl = `${frontendBase}/reset-password?token=${rawToken}`;
+
+      const mailResult = await sendPasswordResetEmail({
         email: user.email,
         name: user.name,
         token: rawToken,
-        resetUrl: `${clientOrigin}/?resetToken=${rawToken}`,
+        resetUrl,
       });
+
+      if (!mailResult.sent) {
+        console.error(`[ForgotPassword Error]: Failed to deliver reset email to ${user.email}: ${mailResult.error || 'unknown error'}`);
+      }
 
       await logAudit({
         req,
@@ -290,7 +299,7 @@ router.post('/forgot-password', loginLimiter, async (req, res, next) => {
         action: 'AUTH_PASSWORD_RESET_REQUESTED',
         entityType: 'User',
         entityId: user.id,
-        summary: `Password reset token generated for ${user.email}`,
+        summary: `Password reset token generated for ${user.email} (emailSent: ${Boolean(mailResult.sent)})`,
       });
 
       if (process.env.NODE_ENV !== 'production') {

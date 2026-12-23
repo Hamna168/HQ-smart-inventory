@@ -3,14 +3,17 @@ import { api } from '../api';
 import { BrandLogo } from '../components/BrandLogo';
 
 export default function Login({ onLoggedIn }) {
-  const initialResetToken = new URLSearchParams(window.location.search).get('resetToken') || '';
-  const [mode, setMode] = useState(initialResetToken ? 'reset' : 'login'); // 'login' | 'register' | 'forgot' | 'reset'
+  const params = new URLSearchParams(window.location.search);
+  const initialResetToken = params.get('token') || params.get('resetToken') || '';
+  const isResetRoute = window.location.pathname === '/reset-password' || Boolean(initialResetToken);
+  const [mode, setMode] = useState(isResetRoute ? 'reset' : 'login'); // 'login' | 'register' | 'forgot' | 'reset'
   const [name, setName] = useState('');
   const [organizationName, setOrganizationName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [resetToken, setResetToken] = useState(initialResetToken);
   const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
   const [loading, setLoading] = useState(false);
@@ -19,8 +22,8 @@ export default function Login({ onLoggedIn }) {
     setMode('login');
     setError('');
     setInfo('');
-    if (window.location.search.includes('resetToken')) {
-      window.history.replaceState({}, '', window.location.pathname);
+    if (window.location.pathname === '/reset-password' || window.location.search.includes('resetToken') || window.location.search.includes('token=')) {
+      window.history.replaceState({}, '', '/');
     }
   };
 
@@ -79,10 +82,24 @@ export default function Login({ onLoggedIn }) {
           setInfo(`${data.message} (Sandbox token pre-filled below.)`);
         }
       } else if (mode === 'reset') {
+        if (newPassword.length < 8) {
+          setError('New password must be at least 8 characters long.');
+          setLoading(false);
+          return;
+        }
+        if (confirmNewPassword && newPassword !== confirmNewPassword) {
+          setError('Passwords do not match.');
+          setLoading(false);
+          return;
+        }
         const { data } = await api.post('/auth/reset-password', { token: resetToken, newPassword });
         setInfo(data.message);
         setPassword('');
         setNewPassword('');
+        setConfirmNewPassword('');
+        if (window.location.pathname === '/reset-password' || window.location.search.includes('token=')) {
+          window.history.replaceState({}, '', '/');
+        }
         setMode('login');
       }
     } catch (err) {
@@ -250,6 +267,17 @@ export default function Login({ onLoggedIn }) {
                     type="password"
                     value={newPassword}
                     onChange={e => setNewPassword(e.target.value)}
+                    placeholder="••••••••"
+                    minLength={8}
+                    required
+                  />
+                </div>
+                <div className="login-field">
+                  <label>Confirm New Password</label>
+                  <input
+                    type="password"
+                    value={confirmNewPassword}
+                    onChange={e => setConfirmNewPassword(e.target.value)}
                     placeholder="••••••••"
                     minLength={8}
                     required
