@@ -155,6 +155,7 @@ export default function App() {
             wordmark={tenantName}
             subtitle=""
             theme="dark"
+            truncate
             onClick={goHome}
           />
         </div>

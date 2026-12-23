@@ -67,6 +67,7 @@ export function BrandLogo({
   badge = '',
   subtitle = '',
   theme = 'dark', // 'dark' (light text) | 'light' (dark text)
+  truncate = false,
   onClick,
 }) {
   const titleColor = theme === 'dark' ? '#FFFFFF' : '#0F172A';
@@ -76,6 +77,7 @@ export function BrandLogo({
     <button
       type="button"
       onClick={onClick}
+      title={wordmark}
       aria-label={wordmark}
       style={{
         display: 'inline-flex',
@@ -88,19 +90,27 @@ export function BrandLogo({
         cursor: onClick ? 'pointer' : 'default',
         textAlign: 'left',
         minWidth: 0,
+        maxWidth: '100%',
+        width: truncate ? '100%' : 'auto',
+        overflow: 'hidden',
       }}
     >
       <BrandMark size={size} title={wordmark} />
-      <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', minWidth: 0 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'nowrap' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', minWidth: 0, flex: truncate ? 1 : 'initial', overflow: 'hidden' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'nowrap', minWidth: 0 }}>
           <strong
+            title={wordmark}
             style={{
-              fontSize: '1.05rem',
+              fontSize: truncate ? '0.95rem' : '1.05rem',
               fontWeight: 700,
               color: titleColor,
               letterSpacing: '-0.02em',
               whiteSpace: 'nowrap',
               lineHeight: 1.2,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              display: 'block',
+              minWidth: 0,
             }}
           >
             {wordmark}
