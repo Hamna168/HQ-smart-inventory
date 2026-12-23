@@ -28,7 +28,6 @@ function renderTable(doc, options) {
   if (typeof doc.autoTable === 'function') {
     return doc.autoTable(options);
   }
-  // Simple textual fallback if autoTable is unavailable
   let y = options.startY || 85;
   doc.setFontSize(9);
   doc.text('Item Description | Rate | Qty | Total', 14, y);
@@ -40,10 +39,33 @@ function renderTable(doc, options) {
   doc.lastAutoTable = { finalY: y };
 }
 
+function formatOrgAddress(org) {
+  if (!org?.address) return '';
+  const { street, city, state, postalCode, country } = org.address;
+  return [street, city, state, postalCode, country].filter(Boolean).join(', ');
+}
+
+function getOrgHeaderDetails(organization, fallbackObj = null) {
+  const org = organization || fallbackObj?.organization || null;
+  const companyName = (org?.name || fallbackObj?.organizationName || 'Registered Company').toUpperCase();
+  const addressLine = formatOrgAddress(org);
+  const contactParts = [];
+  if (org?.ntn) contactParts.push(`NTN: ${org.ntn}`);
+  if (org?.strn) contactParts.push(`STRN: ${org.strn}`);
+  if (org?.phone) contactParts.push(`Tel: ${org.phone}`);
+  if (org?.contactEmail) contactParts.push(org.contactEmail);
+  return {
+    companyName,
+    addressLine,
+    contactLine: contactParts.join('  |  '),
+    logoUrl: org?.logoUrl || '',
+  };
+}
+
 /**
- * Generates an official Tax Invoice PDF for Retail Sales or B2B Sales Orders (FR-5.3, NFR-4.2)
+ * Generates a white-labeled Tax Invoice PDF for Sales or B2B Sales Orders (FR-5.3, NFR-4.2)
  */
-export function generateInvoicePDF(sale, currencySymbol = 'Rs. ') {
+export function generateInvoicePDF(sale, currencySymbol = 'Rs. ', organization = null) {
   try {
     if (!sale) {
       alert('Unable to generate PDF: Sale/Invoice data is missing.');
@@ -52,20 +74,38 @@ export function generateInvoicePDF(sale, currencySymbol = 'Rs. ') {
 
     const doc = createPdfInstance();
     const cleanSymbol = String(currencySymbol || 'Rs. ');
+    const { companyName, addressLine, contactLine, logoUrl } = getOrgHeaderDetails(organization, sale);
 
     // Header Banner
-    doc.setFillColor(15, 23, 42); // Slate 900
-    doc.rect(0, 0, 210, 40, 'F');
+    doc.setFillColor(15, 23, 42);
+    doc.rect(0, 0, 210, 42, 'F');
+
+    let textX = 14;
+    if (logoUrl && /^data:image\/(png|jpeg|jpg|webp);base64,/i.test(logoUrl)) {
+      try {
+        doc.addImage(logoUrl, 'PNG', 14, 9, 22, 22);
+        textX = 40;
+      } catch {
+        textX = 14;
+      }
+    }
 
     doc.setTextColor(255, 255, 255);
-    doc.setFontSize(20);
+    doc.setFontSize(18);
     doc.setFont('helvetica', 'bold');
-    doc.text('HQ SMART INVENTORY & APPARELS', 14, 20);
+    doc.text(companyName, textX, 18);
 
-    doc.setFontSize(9);
+    doc.setFontSize(8.5);
     doc.setFont('helvetica', 'normal');
-    doc.text('Wholesale Garments & Men\'s Wear Distribution Hub', 14, 27);
-    doc.text('Official Sales Tax Invoice (Compliant with ISO/IEC/IEEE 29148:2018 / FR-5.3)', 14, 33);
+    if (addressLine) {
+      doc.text(addressLine, textX, 25);
+    } else {
+      doc.text('Commercial Trade & B2B Distribution', textX, 25);
+    }
+    doc.text(contactLine || 'Official Sales Tax Invoice', textX, 31);
+    doc.setFontSize(7.5);
+    doc.setTextColor(203, 213, 225);
+    doc.text('Official Sales Tax Invoice', textX, 37);
 
     // Invoice Meta Information
     doc.setTextColor(15, 23, 42);
@@ -78,32 +118,31 @@ export function generateInvoicePDF(sale, currencySymbol = 'Rs. ') {
       sale.orderNumber ||
       'INV-000';
 
-    doc.text(`Invoice / Ref Number: ${invNumber}`, 14, 50);
+    doc.text(`Invoice / Ref Number: ${invNumber}`, 14, 52);
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9);
     const saleDate = sale.createdAt ? new Date(sale.createdAt).toLocaleString() : new Date().toLocaleString();
-    doc.text(`Date of Issue: ${saleDate}`, 14, 56);
+    doc.text(`Date of Issue: ${saleDate}`, 14, 58);
 
     const custName =
       sale.customerName ||
       sale.customerId?.companyName ||
       sale.customerId?.name ||
       (sale.customer && (sale.customer.companyName || sale.customer.name)) ||
-      'Walk-in Retail Customer';
-    doc.text(`Billed To (Client): ${custName}`, 14, 62);
+      'Walk-in Customer';
+    doc.text(`Billed To (Client): ${custName}`, 14, 64);
 
     const paymentMethod = (sale.paymentMethod || 'credit').toUpperCase();
-    doc.text(`Payment Terms / Mode: ${paymentMethod}`, 14, 68);
+    doc.text(`Payment Terms / Mode: ${paymentMethod}`, 14, 70);
 
     const issuer = sale.soldBy?.name || sale.createdBy?.name || 'Authorized Staff';
-    doc.text(`Issued By: ${issuer}`, 14, 74);
+    doc.text(`Issued By: ${issuer}`, 14, 76);
 
-    // Resolve Line Items (Supports POS sale items or B2B sales order items)
     const rawItems = sale.items || (sale.salesOrderId && sale.salesOrderId.items) || [];
     const tableRows = rawItems.map(item => {
       const sku = item.sku || item.variantSku || 'N/A';
-      const name = item.name || item.productName || 'Garment Item';
+      const name = item.name || item.productName || 'Item';
       const qty = Number(item.quantity) || 1;
       const unitPrice = Number(item.unitPrice) || 0;
       const total = Number(item.total || item.lineTotal || (unitPrice * qty)) || 0;
@@ -117,16 +156,15 @@ export function generateInvoicePDF(sale, currencySymbol = 'Rs. ') {
       ];
     });
 
-    // If no items were attached, show a summary row
     if (tableRows.length === 0) {
-      tableRows.push(['REF-ORDER', 'B2B Wholesale Order Fulfillment Items', `${cleanSymbol}${(sale.grandTotal || sale.amountDue || 0).toFixed(2)}`, '1', `${cleanSymbol}${(sale.grandTotal || sale.amountDue || 0).toFixed(2)}`]);
+      tableRows.push(['REF-ORDER', 'B2B Distribution Order Fulfillment Items', `${cleanSymbol}${(sale.grandTotal || sale.amountDue || 0).toFixed(2)}`, '1', `${cleanSymbol}${(sale.grandTotal || sale.amountDue || 0).toFixed(2)}`]);
     }
 
     renderTable(doc, {
-      startY: 82,
+      startY: 84,
       head: [['SKU / Code', 'Product Description', 'Unit Rate', 'Qty', 'Line Total']],
       body: tableRows,
-      headStyles: { fillColor: [37, 99, 235], textColor: 255, fontStyle: 'bold' },
+      headStyles: { fillColor: [79, 70, 229], textColor: 255, fontStyle: 'bold' },
       theme: 'grid',
       styles: { fontSize: 8.5, cellPadding: 3 },
       columnStyles: {
@@ -138,7 +176,7 @@ export function generateInvoicePDF(sale, currencySymbol = 'Rs. ') {
       },
     });
 
-    const finalY = (doc.lastAutoTable && doc.lastAutoTable.finalY) ? doc.lastAutoTable.finalY + 10 : 120;
+    const finalY = (doc.lastAutoTable && doc.lastAutoTable.finalY) ? doc.lastAutoTable.finalY + 10 : 122;
 
     const subtotal = Number(sale.subtotal || sale.amountDue || sale.grandTotal || 0);
     const tax = Number(sale.tax || sale.taxAmount || 0);
@@ -146,23 +184,22 @@ export function generateInvoicePDF(sale, currencySymbol = 'Rs. ') {
 
     doc.setFontSize(9.5);
     doc.setFont('helvetica', 'normal');
-    doc.text(`Subtotal:`, 130, finalY);
+    doc.text('Subtotal:', 130, finalY);
     doc.text(`${cleanSymbol}${subtotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 195, finalY, { align: 'right' });
 
-    doc.text(`Sales Tax:`, 130, finalY + 6);
+    doc.text('Sales Tax:', 130, finalY + 6);
     doc.text(`${cleanSymbol}${tax.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 195, finalY + 6, { align: 'right' });
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(11);
     doc.setTextColor(22, 163, 74);
-    doc.text(`Grand Total:`, 130, finalY + 14);
+    doc.text('Grand Total:', 130, finalY + 14);
     doc.text(`${cleanSymbol}${grandTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 195, finalY + 14, { align: 'right' });
 
-    // Footer note
     doc.setFont('helvetica', 'italic');
     doc.setFontSize(8);
     doc.setTextColor(100, 116, 139);
-    doc.text('Thank you for your business. Terms: Net 30. All returns require an approved RMA within 7 days.', 14, finalY + 28);
+    doc.text(`Issued by ${companyName}. Terms: Net 30. All returns require an approved RMA within 7 days.`, 14, finalY + 28);
 
     doc.save(`Invoice_${invNumber}.pdf`);
   } catch (err) {
@@ -172,9 +209,9 @@ export function generateInvoicePDF(sale, currencySymbol = 'Rs. ') {
 }
 
 /**
- * Generates an official Warehouse Delivery Note / Packing Slip PDF (NFR-4.2)
+ * Generates a white-labeled Warehouse Delivery Note / Packing Slip PDF (NFR-4.2)
  */
-export function generateDeliveryNotePDF(order) {
+export function generateDeliveryNotePDF(order, organization = null) {
   try {
     if (!order) {
       alert('Unable to generate Delivery Note: Order data is missing.');
@@ -182,64 +219,75 @@ export function generateDeliveryNotePDF(order) {
     }
 
     const doc = createPdfInstance();
+    const { companyName, addressLine, contactLine, logoUrl } = getOrgHeaderDetails(organization, order);
 
-    doc.setFillColor(30, 41, 59); // Slate 800
-    doc.rect(0, 0, 210, 40, 'F');
+    doc.setFillColor(30, 41, 59);
+    doc.rect(0, 0, 210, 42, 'F');
+
+    let textX = 14;
+    if (logoUrl && /^data:image\/(png|jpeg|jpg|webp);base64,/i.test(logoUrl)) {
+      try {
+        doc.addImage(logoUrl, 'PNG', 14, 9, 22, 22);
+        textX = 40;
+      } catch {
+        textX = 14;
+      }
+    }
 
     doc.setTextColor(255, 255, 255);
-    doc.setFontSize(20);
+    doc.setFontSize(18);
     doc.setFont('helvetica', 'bold');
-    doc.text('HQ SMART INVENTORY & APPARELS', 14, 20);
+    doc.text(companyName, textX, 18);
 
-    doc.setFontSize(9);
+    doc.setFontSize(8.5);
     doc.setFont('helvetica', 'normal');
-    doc.text('Warehouse Dispatch & Delivery Note (DN / Goods Packing Slip)', 14, 28);
-    doc.text('Multi-Location Warehouse Physical Dispatch Document (FR-3.1, FR-5.3)', 14, 34);
+    doc.text('Warehouse Dispatch & Delivery Note (DN / Packing Slip)', textX, 26);
+    doc.text([addressLine, contactLine].filter(Boolean).join('  |  ') || 'Multi-Location Physical Dispatch Document', textX, 33);
 
     doc.setTextColor(15, 23, 42);
     doc.setFontSize(10);
     doc.setFont('helvetica', 'bold');
 
     const refNum = order.orderNumber || order.invoiceNumber || 'DN-000';
-    doc.text(`Delivery Note Ref: ${refNum}`, 14, 50);
+    doc.text(`Delivery Note Ref: ${refNum}`, 14, 52);
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9);
-    doc.text(`Dispatch Date: ${new Date().toLocaleDateString()}`, 14, 56);
+    doc.text(`Dispatch Date: ${new Date().toLocaleDateString()}`, 14, 58);
 
     const clientName =
       order.customerName ||
       order.customerId?.companyName ||
       order.customerId?.name ||
       (order.customer && (order.customer.companyName || order.customer.name)) ||
-      'Authorized Wholesale Client';
-    doc.text(`Recipient / Consignee: ${clientName}`, 14, 62);
+      'Authorized Commercial Client';
+    doc.text(`Recipient / Consignee: ${clientName}`, 14, 64);
 
-    const hubName = order.warehouseId?.name || (order.warehouseId?.code ? `Warehouse ${order.warehouseId.code}` : 'Central Wholesale Distribution Hub');
-    doc.text(`Dispatch Origin Warehouse: ${hubName}`, 14, 68);
+    const hubName = order.warehouseId?.name || (order.warehouseId?.code ? `Warehouse ${order.warehouseId.code}` : 'Central Distribution Hub');
+    doc.text(`Dispatch Origin Warehouse: ${hubName}`, 14, 70);
 
     const rawItems = order.items || (order.salesOrderId && order.salesOrderId.items) || [];
     const tableRows = rawItems.map(item => [
       item.sku || item.variantSku || 'N/A',
-      item.name || item.productName || 'Garments Package',
+      item.name || item.productName || 'Order Package',
       String(item.quantity || 1),
       'Inspected & Sealed [ ✓ ]',
     ]);
 
     if (tableRows.length === 0) {
-      tableRows.push(['WH-PKG', 'Wholesale Garments Assorted Carton', '1', 'Inspected [ ✓ ]']);
+      tableRows.push(['WH-PKG', 'Commercial Distribution Assorted Carton', '1', 'Inspected [ ✓ ]']);
     }
 
     renderTable(doc, {
-      startY: 76,
-      head: [['SKU / Barcode', 'Item Specification / Garment Type', 'Dispatched Qty', 'Quality Gate Status']],
+      startY: 78,
+      head: [['SKU / Barcode', 'Item Specification', 'Dispatched Qty', 'Quality Gate Status']],
       body: tableRows,
       headStyles: { fillColor: [15, 23, 42], textColor: 255, fontStyle: 'bold' },
       theme: 'grid',
       styles: { fontSize: 8.5, cellPadding: 3 },
     });
 
-    const finalY = (doc.lastAutoTable && doc.lastAutoTable.finalY) ? doc.lastAutoTable.finalY + 25 : 130;
+    const finalY = (doc.lastAutoTable && doc.lastAutoTable.finalY) ? doc.lastAutoTable.finalY + 25 : 132;
     doc.setFontSize(9);
     doc.setFont('helvetica', 'bold');
     doc.text('Authorized Warehouse Dispatcher: ____________________', 14, finalY);
@@ -252,4 +300,72 @@ export function generateDeliveryNotePDF(order) {
   }
 }
 
-export default { generateInvoicePDF, generateDeliveryNotePDF };
+/**
+ * Generates a white-labeled Credit Note PDF for approved RMAs / Returns
+ */
+export function generateCreditNotePDF(rma, currencySymbol = 'Rs. ', organization = null) {
+  try {
+    if (!rma) {
+      alert('Unable to generate Credit Note: RMA data is missing.');
+      return;
+    }
+
+    const doc = createPdfInstance();
+    const cleanSymbol = String(currencySymbol || 'Rs. ');
+    const { companyName, addressLine, contactLine } = getOrgHeaderDetails(organization, rma);
+    const cnNumber = rma.creditNoteNumber || rma.rmaNumber || 'CN-000';
+
+    doc.setFillColor(15, 23, 42);
+    doc.rect(0, 0, 210, 40, 'F');
+
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(18);
+    doc.setFont('helvetica', 'bold');
+    doc.text(companyName, 14, 18);
+
+    doc.setFontSize(8.5);
+    doc.setFont('helvetica', 'normal');
+    doc.text('Official Credit Note / RMA Return Settlement', 14, 26);
+    doc.text([addressLine, contactLine].filter(Boolean).join('  |  ') || 'Authorized Account Credit', 14, 33);
+
+    doc.setTextColor(15, 23, 42);
+    doc.setFontSize(10);
+    doc.setFont('helvetica', 'bold');
+    doc.text(`Credit Note #: ${cnNumber}`, 14, 50);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9);
+    doc.text(`Date Issued: ${new Date().toLocaleDateString()}`, 14, 56);
+    doc.text(`Customer: ${rma.customerId?.companyName || rma.customerId?.name || 'Commercial Partner'}`, 14, 62);
+    doc.text(`Reason: ${rma.reason || 'Approved Return Merchandise Authorization'}`, 14, 68);
+
+    const rows = (rma.items || []).map(item => [
+      item.variantSku || 'N/A',
+      item.productName || 'Item',
+      String(item.returnedQuantity || 0),
+      item.disposition || 'QUARANTINE',
+      `${cleanSymbol}${Number(item.lineTotal || 0).toFixed(2)}`,
+    ]);
+
+    renderTable(doc, {
+      startY: 76,
+      head: [['SKU', 'Product', 'Qty', 'Disposition', 'Credit Amount']],
+      body: rows.length > 0 ? rows : [['RMA-REF', 'Approved Return Credit', '1', 'QUARANTINE', `${cleanSymbol}${Number(rma.creditNoteAmount || 0).toFixed(2)}`]],
+      headStyles: { fillColor: [79, 70, 229], textColor: 255, fontStyle: 'bold' },
+      theme: 'grid',
+      styles: { fontSize: 8.5, cellPadding: 3 },
+    });
+
+    const finalY = (doc.lastAutoTable && doc.lastAutoTable.finalY) ? doc.lastAutoTable.finalY + 12 : 120;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.text(`Total Credit Issued: ${cleanSymbol}${Number(rma.creditNoteAmount || 0).toFixed(2)}`, 14, finalY);
+
+    doc.save(`CreditNote_${cnNumber}.pdf`);
+  } catch (err) {
+    console.error('Credit Note PDF generation failed:', err);
+    alert(`Could not generate Credit Note PDF: ${err.message || 'Unknown error'}`);
+  }
+}
+
+export default { generateInvoicePDF, generateDeliveryNotePDF, generateCreditNotePDF };

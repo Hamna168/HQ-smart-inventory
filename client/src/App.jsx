@@ -2,6 +2,8 @@ import { useState, useEffect, lazy, Suspense } from 'react';
 import Login from './pages/Login';
 import { api } from './api';
 import { useCurrency, CURRENCIES } from './context/CurrencyContext';
+import { OrganizationProvider } from './context/OrganizationContext';
+import { BrandLogo, BrandMark } from './components/BrandLogo';
 import './App.css';
 
 const Products = lazy(() => import('./pages/Products'));
@@ -19,6 +21,7 @@ const Subscription = lazy(() => import('./pages/Subscription'));
 
 export default function App() {
   const [user, setUser] = useState(null);
+  const [organization, setOrganization] = useState(null);
   const [subscription, setSubscription] = useState(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('sales-orders');
@@ -29,10 +32,17 @@ export default function App() {
     api.get('/auth/me')
       .then(async ({ data }) => {
         setUser(data);
+        if (data.organization) {
+          setOrganization(data.organization);
+        }
         if (data.organizationId) {
           try {
-            const subRes = await api.get('/subscription/status');
+            const [subRes, orgRes] = await Promise.all([
+              api.get('/subscription/status'),
+              data.organization ? Promise.resolve({ data: data.organization }) : api.get('/organizations/current'),
+            ]);
             setSubscription(subRes.data);
+            if (orgRes?.data) setOrganization(orgRes.data);
             if (!subRes.data.hasActiveAccess) {
               setActiveTab('subscription');
             }
@@ -48,24 +58,38 @@ export default function App() {
   async function logout() {
     await api.post('/auth/logout');
     setUser(null);
+    setOrganization(null);
+    setSubscription(null);
   }
 
   if (loading) {
     return (
       <div style={styles.loadingContainer}>
-        <p style={{ color: '#64748b', fontWeight: '500' }}>Loading HQ Smart Inventory Platform...</p>
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '14px' }}>
+          <BrandMark size={52} />
+          <p style={{ color: '#64748b', fontWeight: '600', margin: 0 }}>Loading workspace...</p>
+        </div>
       </div>
     );
   }
 
   if (!user) return <Login onLoggedIn={async (newUser) => {
     setUser(newUser);
+    if (newUser.organization) {
+      setOrganization(newUser.organization);
+    }
     if (newUser.organizationId) {
       try {
-        const subRes = await api.get('/subscription/status');
+        const [subRes, orgRes] = await Promise.all([
+          api.get('/subscription/status'),
+          newUser.organization ? Promise.resolve({ data: newUser.organization }) : api.get('/organizations/current'),
+        ]);
         setSubscription(subRes.data);
+        if (orgRes?.data) setOrganization(orgRes.data);
         if (!subRes.data.hasActiveAccess) {
           setActiveTab('subscription');
+        } else {
+          setActiveTab('sales-orders');
         }
       } catch {
         if (newUser.subscriptionStatus === 'PENDING_PAYMENT' || (newUser.subscription && !newUser.subscription.hasAccess)) {
@@ -78,15 +102,17 @@ export default function App() {
   const isSuspended = subscription && !subscription.hasActiveAccess;
   const inGracePeriod = subscription?.inGracePeriod;
   const inTrial = subscription?.status === 'TRIAL' && subscription?.hasActiveAccess;
+  const tenantName = organization?.name || user.organizationName || 'My Organization';
 
-  // Normalize user roles according to SRS
+  // Normalize user roles according to RBAC separation
   const role = (user.role || '').toLowerCase();
-  const isAdminOrManager = role === 'admin' || role === 'manager' || role === 'warehousemanager';
+  const isOwnerOrAdmin = role === 'organizationowner' || role === 'admin' || role === 'superadmin';
+  const isAdminOrManager = isOwnerOrAdmin || role === 'manager' || role === 'warehousemanager';
   const isSales = role === 'sales' || role === 'salesrepresentative';
   const isAccountant = role === 'accountant';
 
   const pageLabels = {
-    'sales-orders': 'Sales & Wholesale Credit',
+    'sales-orders': 'Sales & B2B Credit',
     accounting: 'Financial Accounting & Ledgers',
     subscription: 'Subscription & Billing Portal',
     inventory: 'Catalog & Variants',
@@ -102,7 +128,6 @@ export default function App() {
 
   const selectTab = (tab) => {
     if (isSuspended && tab !== 'subscription') {
-      // Access blocked past grace period
       setActiveTab('subscription');
       return;
     }
@@ -110,19 +135,26 @@ export default function App() {
     setMobileNavOpen(false);
   };
 
+  const goHome = () => {
+    selectTab(isSuspended ? 'subscription' : 'sales-orders');
+  };
+
   return (
+    <OrganizationProvider value={{ organization, setOrganization }}>
     <div className="app-shell">
       <aside className={`sidebar ${mobileNavOpen ? 'sidebar-open' : ''}`}>
         <div className="brand">
-          <div className="brand-mark">HQ</div>
-          <div>
-            <strong>Smart Inventory</strong>
-            <span>HQ Platform</span>
-          </div>
+          <BrandLogo
+            size={36}
+            wordmark={tenantName}
+            subtitle=""
+            theme="dark"
+            onClick={goHome}
+          />
         </div>
 
         <nav className="sidebar-nav" aria-label="Main navigation">
-          <span className="nav-section">Wholesale Sales</span>
+          <span className="nav-section">Commercial Sales</span>
           {(isAdminOrManager || isSales || isAccountant) && (
             <button className={activeTab === 'sales-orders' ? 'nav-item active' : 'nav-item'} onClick={() => selectTab('sales-orders')}>
               Sales Orders & Credit
@@ -180,7 +212,7 @@ export default function App() {
             <button className="menu-button" aria-label="Open navigation" onClick={() => setMobileNavOpen(true)}>☰</button>
             <div>
               <h1>{pageLabels[activeTab]}</h1>
-              <span>{(user.organizationName || 'HQ Inventory')}</span>
+              <span>{tenantName}</span>
             </div>
           </div>
 
@@ -231,7 +263,7 @@ export default function App() {
 
         {inTrial && (
           <div style={{ backgroundColor: '#1e40af', color: '#fff', padding: '0.5rem 1rem', textAlign: 'center', fontSize: '0.82rem', fontWeight: '600', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '0.5rem' }}>
-            <span>✨ 14-Day Free Trial Active ({subscription?.daysRemaining || 14} days remaining). All enterprise wholesale features unlocked.</span>
+            <span>✨ 14-Day Free Trial Active ({subscription?.daysRemaining || 14} days remaining). All enterprise B2B features unlocked.</span>
             <button
               onClick={() => selectTab('subscription')}
               style={{ backgroundColor: '#fff', color: '#1e40af', border: 'none', borderRadius: '0.25rem', padding: '0.18rem 0.55rem', fontWeight: '700', cursor: 'pointer' }}
@@ -259,6 +291,7 @@ export default function App() {
         </main>
       </div>
     </div>
+    </OrganizationProvider>
   );
 }
 

@@ -3,8 +3,10 @@ import Product from '../models/Product.js';
 import Inventory from '../models/Inventory.js';
 import SalesOrder from '../models/SalesOrder.js';
 import Sale from '../models/Sale.js';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAuth, requireRole } from '../middleware/auth.js';
 import { getDefaultOrganization } from '../services/organizationService.js';
+import { generateDemandForecast, autoDraftPurchaseOrders } from '../services/forecastingService.js';
+import { detectOperationalAnomalies } from '../services/anomalyService.js';
 
 const router = Router();
 
@@ -106,6 +108,38 @@ router.get('/reorder-insights', requireAuth, async (req, res, next) => {
     });
 
     res.json(insights);
+  } catch (e) { next(e); }
+});
+
+// GET /api/analytics/forecasting - Warehouse & SKU level moving-average + exponential smoothing forecast
+router.get('/forecasting', requireAuth, async (req, res, next) => {
+  try {
+    const orgId = req.user.organizationId || (await getDefaultOrganization())._id;
+    const lookbackDays = Math.min(90, Math.max(7, Number(req.query.days) || 30));
+    const forecasts = await generateDemandForecast(orgId, lookbackDays);
+    res.json({ lookbackDays, count: forecasts.length, forecasts });
+  } catch (e) { next(e); }
+});
+
+// POST /api/analytics/auto-draft-po - Auto-generate DRAFT POs for low-stock SKUs (never increments stock)
+router.post('/auto-draft-po', requireAuth, requireRole('OrganizationOwner', 'WarehouseManager', 'admin'), async (req, res, next) => {
+  try {
+    const orgId = req.user.organizationId || (await getDefaultOrganization())._id;
+    const result = await autoDraftPurchaseOrders(orgId, req.user.id, {
+      lookbackDays: Math.min(90, Math.max(7, Number(req.body?.days) || 30)),
+    });
+    res.json({ ok: true, ...result });
+  } catch (e) { next(e); }
+});
+
+// GET /api/analytics/anomalies - Statistical z-score anomaly alerts
+router.get('/anomalies', requireAuth, async (req, res, next) => {
+  try {
+    const orgId = req.user.organizationId || (await getDefaultOrganization())._id;
+    const threshold = Math.max(1.0, Number(req.query.threshold) || 2.0);
+    const logAlerts = req.query.log === 'true';
+    const result = await detectOperationalAnomalies(orgId, { threshold, logAlerts });
+    res.json(result);
   } catch (e) { next(e); }
 });
 

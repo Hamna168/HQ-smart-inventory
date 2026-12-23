@@ -15,7 +15,7 @@ const subscriptionPaymentSchema = new mongoose.Schema({
   },
   planTier: {
     type: String,
-    enum: ['STARTER', 'GROWTH'],
+    enum: ['STARTER', 'GROWTH', 'ENTERPRISE'],
     default: 'STARTER',
   },
   amount: {
@@ -64,7 +64,7 @@ const subscriptionPaymentSchema = new mongoose.Schema({
   },
   status: {
     type: String,
-    enum: ['PENDING', 'SUCCESS', 'FAILED', 'CANCELLED'],
+    enum: ['PENDING', 'PAYMENT_PENDING', 'SUCCESS', 'FAILED', 'CANCELLED'],
     default: 'PENDING',
     index: true,
   },

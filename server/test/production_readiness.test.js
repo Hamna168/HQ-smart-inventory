@@ -73,7 +73,7 @@ describe('Production Deployment Readiness: Plans, Easypaisa Auto-Verification & 
     assert.strictEqual(SUBSCRIPTION_PLANS.ENTERPRISE.available, false);
     assert.strictEqual(SUBSCRIPTION_PLANS.ENTERPRISE.comingSoon, true);
 
-    assert.strictEqual(resolvePlan('STARTER').id, 'STARTER_WHOLESALE_MONTHLY');
+    assert.strictEqual(resolvePlan('STARTER').id, 'STARTER_B2B_MONTHLY');
     assert.strictEqual(resolvePlan('GROWTH').tier, 'STARTER');
     assert.strictEqual(resolvePlan('ENTERPRISE').tier, 'STARTER');
     assert.strictEqual(resolvePlan('UNKNOWN_TIER').tier, 'STARTER');

@@ -15,6 +15,7 @@ const updateOrgSchema = z.object({
   strn: z.string().optional(),
   contactEmail: z.string().email().optional().or(z.literal('')),
   phone: z.string().optional(),
+  logoUrl: z.string().max(500).optional().or(z.literal('')),
   address: z.object({
     street: z.string().optional(),
     city: z.string().optional(),
@@ -43,8 +44,8 @@ router.get('/current', requireAuth, async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
-// PUT /api/organizations/current - Update tenant profile & credit policy (Admin only)
-router.put('/current', requireAuth, requireRole('admin'), async (req, res, next) => {
+// PUT /api/organizations/current - Update tenant profile & credit policy (OrganizationOwner / Platform Admin)
+router.put('/current', requireAuth, requireRole('OrganizationOwner', 'admin'), async (req, res, next) => {
   try {
     const data = updateOrgSchema.parse(req.body);
     let org = null;
@@ -64,6 +65,7 @@ router.put('/current', requireAuth, requireRole('admin'), async (req, res, next)
     if (data.strn !== undefined) org.strn = data.strn;
     if (data.contactEmail !== undefined) org.contactEmail = data.contactEmail;
     if (data.phone !== undefined) org.phone = data.phone;
+    if (data.logoUrl !== undefined) org.logoUrl = data.logoUrl;
     if (data.address) {
       org.address = { ...org.address, ...data.address };
     }

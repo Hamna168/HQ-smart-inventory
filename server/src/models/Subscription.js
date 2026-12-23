@@ -15,11 +15,11 @@ const subscriptionSchema = new mongoose.Schema({
   },
   planId: {
     type: String,
-    default: 'STARTER_WHOLESALE_MONTHLY',
+    default: 'STARTER_B2B_MONTHLY',
   },
   planName: {
     type: String,
-    default: 'HQ Starter Wholesale Suite',
+    default: 'Starter B2B Suite',
   },
   amount: {
     type: Number,

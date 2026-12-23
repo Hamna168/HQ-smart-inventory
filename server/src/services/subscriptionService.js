@@ -2,6 +2,9 @@ import crypto from 'node:crypto';
 import Subscription from '../models/Subscription.js';
 import SubscriptionPayment from '../models/SubscriptionPayment.js';
 import EasypaisaReceipt from '../models/EasypaisaReceipt.js';
+import PaymentWebhookLog from '../models/PaymentWebhookLog.js';
+import { logAudit } from './auditLogger.js';
+import { runInTransaction } from '../utils/withTransaction.js';
 
 const PLAN_PRICE_PKR = 500;
 const TRIAL_DAYS = 14;
@@ -11,8 +14,8 @@ const DEFAULT_EASYPAISA_NUMBER = '+92 3319300535';
 export const SUBSCRIPTION_PLANS = {
   STARTER: {
     tier: 'STARTER',
-    id: 'STARTER_WHOLESALE_MONTHLY',
-    name: 'HQ Starter Wholesale Suite',
+    id: 'STARTER_B2B_MONTHLY',
+    name: 'Starter B2B Suite',
     pricePKR: 500,
     available: true,
     comingSoon: false,
@@ -26,8 +29,8 @@ export const SUBSCRIPTION_PLANS = {
   },
   GROWTH: {
     tier: 'GROWTH',
-    id: 'GROWTH_WHOLESALE_MONTHLY',
-    name: 'HQ Growth Multi-Warehouse',
+    id: 'GROWTH_B2B_MONTHLY',
+    name: 'Growth Multi-Warehouse Suite',
     pricePKR: 700,
     available: false,
     comingSoon: true,
@@ -42,8 +45,8 @@ export const SUBSCRIPTION_PLANS = {
   },
   ENTERPRISE: {
     tier: 'ENTERPRISE',
-    id: 'ENTERPRISE_WHOLESALE_MONTHLY',
-    name: 'HQ Enterprise Wholesale Suite',
+    id: 'ENTERPRISE_B2B_MONTHLY',
+    name: 'Enterprise B2B Suite',
     pricePKR: null,
     available: false,
     comingSoon: true,
@@ -243,74 +246,164 @@ export async function processPaymentConfirmation({
     throw new Error(payment.failureReason);
   }
 
-  const sub = await Subscription.findById(payment.subscriptionId);
-  if (!sub) {
-    throw new Error('Associated subscription record not found');
-  }
-
-  const now = new Date();
-  const confirmedAt = new Date();
-
-  let newPeriodStart;
-  let newPeriodEnd;
-
-  if (sub.status === 'ACTIVE' && sub.currentPeriodEnd && sub.currentPeriodEnd > now) {
-    newPeriodStart = sub.currentPeriodStart || now;
-    newPeriodEnd = new Date(sub.currentPeriodEnd.getTime() + 30 * 24 * 60 * 60 * 1000);
-  } else {
-    newPeriodStart = confirmedAt;
-    newPeriodEnd = new Date(confirmedAt.getTime() + 30 * 24 * 60 * 60 * 1000);
-  }
-
-  const gracePeriodEnd = new Date(newPeriodEnd.getTime() + GRACE_DAYS * 24 * 60 * 60 * 1000);
-
-  payment.status = 'SUCCESS';
-  payment.verifiedAt = confirmedAt;
-  payment.verificationSource = verificationSource;
-  payment.periodCoveredStart = newPeriodStart;
-  payment.periodCoveredEnd = newPeriodEnd;
-  payment.webhookPayload = gatewayData;
-  if (transactionReference) {
-    payment.transactionReference = String(transactionReference).trim();
-  }
-  await payment.save();
-
-  const confirmedPlan = resolvePlan(payment.planTier || sub.planTier);
-  sub.status = 'ACTIVE';
-  sub.planTier = confirmedPlan.tier;
-  sub.planId = confirmedPlan.id;
-  sub.planName = confirmedPlan.name;
-  sub.amount = payment.amount;
-  sub.currentPeriodStart = newPeriodStart;
-  sub.currentPeriodEnd = newPeriodEnd;
-  sub.gracePeriodEnd = gracePeriodEnd;
-  sub.lastPaymentDate = confirmedAt;
-  sub.lastPaymentAmount = payment.amount;
-  sub.lastPaymentReference = payment.transactionReference;
-  sub.autoChargeFailedAt = null;
-  sub.autoChargeFailureReason = null;
-
-  if (payment.renewalType === 'AUTO_RENEW') {
-    sub.renewalMethod = 'AUTO_RENEW';
-    sub.autoRenew = true;
-    if (gatewayData?.customer_token) {
-      sub.gatewayRecurringToken = gatewayData.customer_token;
+  const txResult = await runInTransaction(async (session) => {
+    const opts = session ? { session } : {};
+    const subQuery = Subscription.findById(payment.subscriptionId);
+    if (session && typeof subQuery?.session === 'function') subQuery.session(session);
+    const sub = await subQuery;
+    if (!sub) {
+      throw new Error('Associated subscription record not found');
     }
-  }
 
-  sub.auditTrail.push({
-    date: confirmedAt,
-    action: 'PAYMENT_VERIFIED_AND_EXTENDED',
-    details: `Verified PKR ${payment.amount} via Easypaisa (${verificationSource}). Next renewal: ${newPeriodEnd.toISOString().split('T')[0]}.`,
-    performedBy,
+    const now = new Date();
+    const confirmedAt = new Date();
+
+    // Preserve remaining paid time on early renewals: new expiry = max(currentPeriodEnd, now) + 30 days
+    const baseMs = Math.max(
+      sub.currentPeriodEnd ? new Date(sub.currentPeriodEnd).getTime() : 0,
+      now.getTime()
+    );
+    const newPeriodStart = (sub.currentPeriodEnd && sub.currentPeriodEnd > now && sub.status === 'ACTIVE')
+      ? (sub.currentPeriodStart || now)
+      : confirmedAt;
+    const newPeriodEnd = new Date(baseMs + 30 * 24 * 60 * 60 * 1000);
+    const gracePeriodEnd = new Date(newPeriodEnd.getTime() + GRACE_DAYS * 24 * 60 * 60 * 1000);
+
+    payment.status = 'SUCCESS';
+    payment.verifiedAt = confirmedAt;
+    payment.verificationSource = verificationSource;
+    payment.periodCoveredStart = newPeriodStart;
+    payment.periodCoveredEnd = newPeriodEnd;
+    payment.webhookPayload = gatewayData;
+    if (transactionReference) {
+      payment.transactionReference = String(transactionReference).trim();
+    }
+    await payment.save(opts);
+
+    const confirmedPlan = resolvePlan(payment.planTier || sub.planTier);
+    sub.status = 'ACTIVE';
+    sub.planTier = confirmedPlan.tier;
+    sub.planId = confirmedPlan.id;
+    sub.planName = confirmedPlan.name;
+    sub.amount = payment.amount;
+    sub.currentPeriodStart = newPeriodStart;
+    sub.currentPeriodEnd = newPeriodEnd;
+    sub.gracePeriodEnd = gracePeriodEnd;
+    sub.lastPaymentDate = confirmedAt;
+    sub.lastPaymentAmount = payment.amount;
+    sub.lastPaymentReference = payment.transactionReference;
+    sub.autoChargeFailedAt = null;
+    sub.autoChargeFailureReason = null;
+
+    if (payment.renewalType === 'AUTO_RENEW') {
+      sub.renewalMethod = 'AUTO_RENEW';
+      sub.autoRenew = true;
+      if (gatewayData?.customer_token) {
+        sub.gatewayRecurringToken = gatewayData.customer_token;
+      }
+    }
+
+    sub.auditTrail.push({
+      date: confirmedAt,
+      action: 'PAYMENT_VERIFIED_AND_EXTENDED',
+      details: `Verified PKR ${payment.amount} via Easypaisa (${verificationSource}). Next renewal: ${newPeriodEnd.toISOString().split('T')[0]}.`,
+      performedBy,
+    });
+
+    await sub.save(opts);
+
+    return { payment, subscription: sub };
   });
 
-  await sub.save();
+  await logAudit({
+    organizationId: txResult.subscription.organizationId,
+    userName: performedBy,
+    userEmail: 'billing@platform',
+    action: 'SUBSCRIPTION_PAYMENT_CONFIRMED',
+    entityType: 'Subscription',
+    entityId: txResult.subscription._id,
+    summary: `Easypaisa payment of PKR ${txResult.payment.amount} verified (${verificationSource}). Subscription ACTIVE through ${txResult.subscription.currentPeriodEnd.toISOString().split('T')[0]}.`,
+    changes: {
+      after: {
+        status: 'ACTIVE',
+        inGracePeriod: false,
+        hasActiveAccess: true,
+        currentPeriodEnd: txResult.subscription.currentPeriodEnd,
+        gracePeriodEnd: txResult.subscription.gracePeriodEnd,
+        trackerToken: txResult.payment.trackerToken,
+      },
+    },
+  });
 
   return {
     alreadyProcessed: false,
-    payment,
-    subscription: sub,
+    payment: txResult.payment,
+    subscription: txResult.subscription,
+  };
+}
+
+/**
+ * Initiates a tracked EasyPaisa payment session/order with a unique gatewayTrackerToken,
+ * marks status as PAYMENT_PENDING, and logs the intent in PaymentWebhookLog.
+ */
+export async function initiateEasypaisaPayment({
+  organizationId,
+  planTier = 'STARTER',
+  renewalMethod = 'MANUAL',
+}) {
+  assertPlanAvailable(planTier);
+
+  const sub = await getOrCreateSubscription(organizationId);
+  const selectedPlan = resolvePlan(planTier || sub.planTier);
+  const chargeAmount = selectedPlan.pricePKR || sub.amount || PLAN_PRICE_PKR;
+  const merchant = getEasypaisaMerchantAccount();
+
+  const randomHex = crypto.randomBytes(6).toString('hex');
+  const gatewayTrackerToken = `ep_track_${Date.now()}_${randomHex}`;
+  const idempotencyKey = `EP-INIT-${organizationId}-${gatewayTrackerToken}`;
+
+  const payment = await SubscriptionPayment.create({
+    organizationId,
+    subscriptionId: sub._id,
+    planTier: selectedPlan.tier,
+    amount: chargeAmount,
+    currency: 'PKR',
+    paymentMethod: 'EASYPAISA_PAY',
+    gateway: 'EASYPAISA',
+    merchantAccount: merchant.accountNumber,
+    trackerToken: gatewayTrackerToken,
+    idempotencyKey,
+    renewalType: renewalMethod,
+    status: 'PAYMENT_PENDING',
+  });
+
+  await PaymentWebhookLog.create({
+    organizationId,
+    paymentId: payment._id,
+    gateway: 'EASYPAISA',
+    eventType: 'PAYMENT_INTENT_CREATED',
+    eventId: `intent_${gatewayTrackerToken}`,
+    gatewayTrackerToken,
+    status: 'PAYMENT_PENDING',
+    payload: {
+      planTier: selectedPlan.tier,
+      amount: chargeAmount,
+      currency: 'PKR',
+      renewalMethod,
+    },
+    responseSummary: 'Payment session initiated awaiting EasyPaisa confirmation',
+  });
+
+  return {
+    paymentId: payment._id,
+    gatewayTrackerToken,
+    trackerToken: gatewayTrackerToken,
+    planTier: selectedPlan.tier,
+    planName: selectedPlan.name,
+    amount: chargeAmount,
+    currency: 'PKR',
+    status: 'PAYMENT_PENDING',
+    easypaisaAccount: merchant,
   };
 }
 

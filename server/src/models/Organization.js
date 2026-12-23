@@ -9,6 +9,7 @@ const organizationSchema = new mongoose.Schema({
   strn: { type: String, trim: true, default: '' },
   contactEmail: { type: String, trim: true, lowercase: true },
   phone: { type: String, trim: true },
+  logoUrl: { type: String, trim: true, default: '' },
   address: {
     street: { type: String, default: '' },
     city: { type: String, default: '' },

@@ -1,4 +1,16 @@
-export function printThermalReceipt(sale, currencySymbol = '$') {
+function getTenantCompanyName(organization, fallbackObj) {
+  return (organization?.name || fallbackObj?.organizationName || 'Registered Company').toUpperCase();
+}
+
+function getTenantSubline(organization) {
+  const parts = [];
+  if (organization?.address?.city) parts.push(organization.address.city);
+  if (organization?.phone) parts.push(`Tel: ${organization.phone}`);
+  if (organization?.ntn) parts.push(`NTN: ${organization.ntn}`);
+  return parts.join(' | ');
+}
+
+export function printThermalReceipt(sale, currencySymbol = 'Rs. ', organization = null) {
   const printWindow = window.open('', '_blank', 'width=350,height=600');
   if (!printWindow) return;
 
@@ -12,6 +24,8 @@ export function printThermalReceipt(sale, currencySymbol = '$') {
   `).join('');
 
   const invNum = sale.invoiceNumber || sale.orderNumber || 'REC-001';
+  const companyName = getTenantCompanyName(organization, sale);
+  const subline = getTenantSubline(organization);
 
   const receiptContent = `
     <html>
@@ -27,7 +41,8 @@ export function printThermalReceipt(sale, currencySymbol = '$') {
       </head>
       <body>
         <div class="center">
-          <h2 style="margin: 0;">HQ SMART INVENTORY</h2>
+          <h2 style="margin: 0;">${companyName}</h2>
+          ${subline ? `<p style="margin: 2px 0; font-size: 10px;">${subline}</p>` : ''}
           <p style="margin: 4px 0;">Official Sales Receipt</p>
           <p style="margin: 0;">REF: ${invNum}</p>
           <p style="margin: 0;">${new Date().toLocaleString()}</p>
@@ -55,7 +70,7 @@ export function printThermalReceipt(sale, currencySymbol = '$') {
         <div class="line"></div>
         <div class="center" style="font-size: 10px;">
           <p>Thank you for your business!</p>
-          <p>Retain for warranty & returns</p>
+          <p>Retain for warranty &amp; returns</p>
         </div>
         <script>
           window.onload = function() { window.print(); window.close(); }
@@ -68,8 +83,8 @@ export function printThermalReceipt(sale, currencySymbol = '$') {
   printWindow.document.close();
 }
 
-// Thermal Packing Slip Generator (NFR-4.2)
-export function printThermalPackingSlip(order) {
+// White-labeled Thermal Packing Slip Generator (NFR-4.2)
+export function printThermalPackingSlip(order, organization = null) {
   const printWindow = window.open('', '_blank', 'width=350,height=600');
   if (!printWindow) return;
 
@@ -83,6 +98,8 @@ export function printThermalPackingSlip(order) {
   `).join('');
 
   const refNum = order.orderNumber || order.invoiceNumber || 'PK-001';
+  const companyName = getTenantCompanyName(organization, order);
+  const subline = getTenantSubline(organization);
 
   const slipContent = `
     <html>
@@ -98,10 +115,11 @@ export function printThermalPackingSlip(order) {
       </head>
       <body>
         <div class="center">
-          <h2 style="margin: 0;">WAREHOUSE PACKING SLIP</h2>
-          <p style="margin: 4px 0;">HQ Logistics Dispatch</p>
+          <h2 style="margin: 0;">${companyName}</h2>
+          ${subline ? `<p style="margin: 2px 0; font-size: 10px;">${subline}</p>` : ''}
+          <p style="margin: 4px 0;">WAREHOUSE PACKING SLIP</p>
           <p style="margin: 0;">ORDER: ${refNum}</p>
-          <p style="margin: 0;">DEST: ${order.customerName || 'Customer Client'}</p>
+          <p style="margin: 0;">DEST: ${order.customerName || 'Commercial Client'}</p>
         </div>
         <div class="line"></div>
         <table>

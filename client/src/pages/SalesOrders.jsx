@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { api } from '../api';
 import { useCurrency } from '../context/CurrencyContext';
+import { useOrganization } from '../context/OrganizationContext';
 import { generateInvoicePDF } from '../utils/pdf';
 import { printThermalReceipt } from '../utils/thermalPrint';
 import { useBarcodeScanner } from '../hooks/useBarcodeScanner';
@@ -17,6 +18,7 @@ const SO_STATUS_COLORS = {
 
 export default function SalesOrders() {
   const { formatPrice, activeCurrency } = useCurrency();
+  const { organization } = useOrganization();
   const [activeTab, setActiveTab] = useState('orders');
   const [orders, setOrders] = useState([]);
   const [invoices, setInvoices] = useState([]);
@@ -334,7 +336,7 @@ export default function SalesOrders() {
               onClick={() => setShowCreateSO(!showCreateSO)}
               style={styles.primaryBtn}
             >
-              {showCreateSO ? 'Close Order Form' : '+ New B2B Wholesale Order'}
+              {showCreateSO ? 'Close Order Form' : '+ New B2B Sales Order'}
             </button>
           </div>
 
@@ -404,7 +406,7 @@ export default function SalesOrders() {
                 {/* Line items */}
                 <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: '16px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                    <label style={styles.label}>Wholesale Line Items (Supports Tiered Pricing FR-2.3)</label>
+                    <label style={styles.label}>B2B Line Items (Supports Tiered Pricing FR-2.3)</label>
                     <button
                       type="button"
                       onClick={() => setSoItems([...soItems, { variantSku: '', productName: '', quantity: '1', unitPrice: '0.00' }])}
@@ -550,7 +552,7 @@ export default function SalesOrders() {
                             </button>
                           )}
                           {ord.invoiceId && (
-                            <button onClick={() => generateInvoicePDF(ord, activeCurrency.symbol)} style={styles.pdfBtn}>
+                            <button onClick={() => generateInvoicePDF(ord, activeCurrency.symbol, organization)} style={styles.pdfBtn}>
                               📄 PDF
                             </button>
                           )}
@@ -613,10 +615,10 @@ export default function SalesOrders() {
                       </td>
                       <td style={styles.td}>{inv.dueDate ? new Date(inv.dueDate).toLocaleDateString() : '—'}</td>
                       <td style={{ ...styles.td, display: 'flex', gap: '6px' }}>
-                        <button onClick={() => generateInvoicePDF(inv, activeCurrency.symbol)} style={styles.pdfBtn}>
+                        <button onClick={() => generateInvoicePDF(inv, activeCurrency.symbol, organization)} style={styles.pdfBtn}>
                           📄 PDF
                         </button>
-                        <button onClick={() => printThermalReceipt(inv, activeCurrency.symbol)} style={styles.thermalBtn}>
+                        <button onClick={() => printThermalReceipt(inv, activeCurrency.symbol, organization)} style={styles.thermalBtn}>
                           🖨️ Thermal
                         </button>
                       </td>

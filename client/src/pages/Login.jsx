@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { api } from '../api';
+import { BrandLogo } from '../components/BrandLogo';
 
 export default function Login({ onLoggedIn }) {
   const initialResetToken = new URLSearchParams(window.location.search).get('resetToken') || '';
@@ -14,26 +15,63 @@ export default function Login({ onLoggedIn }) {
   const [info, setInfo] = useState('');
   const [loading, setLoading] = useState(false);
 
+  const resetToLogin = () => {
+    setMode('login');
+    setError('');
+    setInfo('');
+    if (window.location.search.includes('resetToken')) {
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+  };
+
+  function formatApiError(err) {
+    const data = err?.response?.data;
+    if (data?.issues && Array.isArray(data.issues) && data.issues.length > 0) {
+      return data.issues.map(i => i.message).join(' • ');
+    }
+    return data?.message || 'Request failed. Please verify your details and try again.';
+  }
+
   async function submit(e) {
     e.preventDefault();
     setError('');
     setInfo('');
+
+    // Client-side validation for crisp inline feedback
+    if (mode === 'register') {
+      if (name.trim().length < 2) {
+        setError('Full name must be at least 2 characters.');
+        return;
+      }
+      if (organizationName.trim().length < 2) {
+        setError('Company / Organization name must be at least 2 characters.');
+        return;
+      }
+      if (password.length < 8) {
+        setError('Password must be at least 8 characters long.');
+        return;
+      }
+    }
+
     setLoading(true);
 
     try {
       if (mode === 'register') {
         const { data } = await api.post('/auth/register', {
-          name,
-          organizationName,
-          email,
+          name: name.trim(),
+          organizationName: organizationName.trim(),
+          email: email.trim(),
           password,
         });
         onLoggedIn(data);
       } else if (mode === 'login') {
-        const { data } = await api.post('/auth/login', { email, password });
+        const { data } = await api.post('/auth/login', {
+          email: email.trim(),
+          password,
+        });
         onLoggedIn(data);
       } else if (mode === 'forgot') {
-        const { data } = await api.post('/auth/forgot-password', { email });
+        const { data } = await api.post('/auth/forgot-password', { email: email.trim() });
         setInfo(data.message);
         if (data.devResetToken) {
           setResetToken(data.devResetToken);
@@ -48,7 +86,7 @@ export default function Login({ onLoggedIn }) {
         setMode('login');
       }
     } catch (err) {
-      setError(err.response?.data?.message || 'Request failed. Please check your inputs.');
+      setError(formatApiError(err));
     } finally {
       setLoading(false);
     }
@@ -56,22 +94,38 @@ export default function Login({ onLoggedIn }) {
 
   return (
     <div className="login-page">
-      <section className="login-aside" aria-hidden="true">
-        <div className="login-aside-brand"><span>HQ</span> Smart Inventory</div>
+      <section className="login-aside">
+        <div className="login-aside-brand">
+          <BrandLogo
+            size={38}
+            wordmark="HQ Smart Inventory"
+            subtitle="B2B Enterprise SaaS"
+            theme="dark"
+            onClick={resetToLogin}
+          />
+        </div>
         <div className="login-aside-copy">
-          <p>Enterprise Wholesale Workspace</p>
-          <h1>Everything your inventory and wholesale business needs.</h1>
+          <p>Enterprise Operations Workspace</p>
+          <h1>Enterprise Inventory Intelligence. Built for Zero-Error Operations.</h1>
           <ul>
-            <li>Multi-warehouse batched stock & quarantined returns</li>
-            <li>B2B credit control & double-entry ledgers</li>
-            <li>14-day free trial & Pakistani PKR payment gateway</li>
+            <li><strong>Multi-warehouse batched stock &amp; quarantined returns</strong></li>
+            <li><strong>B2B credit control &amp; double-entry ledgers</strong></li>
+            <li><strong>14-day free trial &amp; Pakistani PKR payment gateway</strong></li>
           </ul>
         </div>
       </section>
 
       <main className="login-panel">
         <div className="login-card">
-          <div className="login-mobile-brand"><span>HQ</span> Smart Inventory</div>
+          <div className="login-mobile-brand">
+            <BrandLogo
+              size={34}
+              wordmark="HQ Smart Inventory"
+              subtitle=""
+              theme="light"
+              onClick={resetToLogin}
+            />
+          </div>
 
           {(mode === 'login' || mode === 'register') && (
             <div style={{ display: 'flex', borderBottom: '1px solid #e2e8f0', marginBottom: '1.25rem' }}>
@@ -83,9 +137,9 @@ export default function Login({ onLoggedIn }) {
                   padding: '0.625rem',
                   border: 'none',
                   background: 'none',
-                  borderBottom: mode === 'login' ? '2px solid #2563eb' : '2px solid transparent',
+                  borderBottom: mode === 'login' ? '2px solid #4f46e5' : '2px solid transparent',
                   fontWeight: mode === 'login' ? '700' : '500',
-                  color: mode === 'login' ? '#2563eb' : '#64748b',
+                  color: mode === 'login' ? '#4f46e5' : '#64748b',
                   cursor: 'pointer',
                 }}
               >
@@ -99,9 +153,9 @@ export default function Login({ onLoggedIn }) {
                   padding: '0.625rem',
                   border: 'none',
                   background: 'none',
-                  borderBottom: mode === 'register' ? '2px solid #2563eb' : '2px solid transparent',
+                  borderBottom: mode === 'register' ? '2px solid #4f46e5' : '2px solid transparent',
                   fontWeight: mode === 'register' ? '700' : '500',
-                  color: mode === 'register' ? '#2563eb' : '#64748b',
+                  color: mode === 'register' ? '#4f46e5' : '#64748b',
                   cursor: 'pointer',
                 }}
               >
@@ -133,6 +187,7 @@ export default function Login({ onLoggedIn }) {
                     value={name}
                     onChange={e => setName(e.target.value)}
                     placeholder="e.g. Tariq Mehmood"
+                    minLength={2}
                     required
                   />
                 </div>
@@ -142,7 +197,8 @@ export default function Login({ onLoggedIn }) {
                     type="text"
                     value={organizationName}
                     onChange={e => setOrganizationName(e.target.value)}
-                    placeholder="e.g. Tariq Mehmood Wholesale Ltd"
+                    placeholder="e.g. Tariq Mehmood Distribution Ltd"
+                    minLength={2}
                     required
                   />
                 </div>
@@ -218,30 +274,21 @@ export default function Login({ onLoggedIn }) {
             </button>
           </form>
 
-          <div style={{ marginTop: '0.9rem', display: 'flex', justifyContent: 'space-between', fontSize: '0.8rem' }}>
+          <div style={{ marginTop: '0.9rem', display: 'flex', justifyContent: 'flex-start', fontSize: '0.8rem' }}>
             {mode === 'login' && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => { setMode('forgot'); setError(''); setInfo(''); }}
-                  style={{ background: 'none', border: 'none', color: '#2563eb', cursor: 'pointer', padding: 0, fontWeight: '600' }}
-                >
-                  Forgot password?
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setMode('reset'); setError(''); setInfo(''); }}
-                  style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', padding: 0 }}
-                >
-                  Have a reset token?
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={() => { setMode('forgot'); setError(''); setInfo(''); }}
+                style={{ background: 'none', border: 'none', color: '#4f46e5', cursor: 'pointer', padding: 0, fontWeight: '600' }}
+              >
+                Forgot password?
+              </button>
             )}
             {(mode === 'forgot' || mode === 'reset') && (
               <button
                 type="button"
-                onClick={() => { setMode('login'); setError(''); setInfo(''); }}
-                style={{ background: 'none', border: 'none', color: '#2563eb', cursor: 'pointer', padding: 0, fontWeight: '600' }}
+                onClick={resetToLogin}
+                style={{ background: 'none', border: 'none', color: '#4f46e5', cursor: 'pointer', padding: 0, fontWeight: '600' }}
               >
                 ← Back to Sign In
               </button>

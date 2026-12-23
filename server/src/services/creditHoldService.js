@@ -84,20 +84,20 @@ export async function evaluateCustomerOverdueCreditHolds(organizationId, options
       customer.creditHoldReason = holdReason;
       await customer.save(session ? { session } : {});
 
-      if (req) {
-        await logAudit({
-          req,
-          organizationId,
-          action: 'AUTOMATED_CREDIT_HOLD_APPLIED',
-          entityType: 'Customer',
-          entityId: customer._id,
-          summary: `Automated credit hold applied to ${customer.name}: ${holdReason}`,
-          changes: {
-            before: { isOnCreditHold: false },
-            after: { isOnCreditHold: true, creditHoldReason: holdReason },
-          },
-        });
-      }
+      await logAudit({
+        req,
+        organizationId,
+        userName: req?.user?.name || 'Automated Credit Monitor',
+        userEmail: req?.user?.email || 'system@platform',
+        action: 'AUTOMATED_CREDIT_HOLD_APPLIED',
+        entityType: 'Customer',
+        entityId: customer._id,
+        summary: `Automated credit hold applied to ${customer.name}: ${holdReason}`,
+        changes: {
+          before: { isOnCreditHold: false },
+          after: { isOnCreditHold: true, creditHoldReason: holdReason },
+        },
+      });
 
       evaluated.push({
         customerId: customer._id,
@@ -111,20 +111,20 @@ export async function evaluateCustomerOverdueCreditHolds(organizationId, options
       customer.creditHoldReason = '';
       await customer.save(session ? { session } : {});
 
-      if (req) {
-        await logAudit({
-          req,
-          organizationId,
-          action: 'AUTOMATED_CREDIT_HOLD_RELEASED',
-          entityType: 'Customer',
-          entityId: customer._id,
-          summary: `Automated credit hold released for ${customer.name}: All overdue invoices settled and within credit limit`,
-          changes: {
-            before: { isOnCreditHold: true },
-            after: { isOnCreditHold: false },
-          },
-        });
-      }
+      await logAudit({
+        req,
+        organizationId,
+        userName: req?.user?.name || 'Automated Credit Monitor',
+        userEmail: req?.user?.email || 'system@platform',
+        action: 'AUTOMATED_CREDIT_HOLD_RELEASED',
+        entityType: 'Customer',
+        entityId: customer._id,
+        summary: `Automated credit hold released for ${customer.name}: All overdue invoices settled and within credit limit`,
+        changes: {
+          before: { isOnCreditHold: true },
+          after: { isOnCreditHold: false },
+        },
+      });
 
       evaluated.push({
         customerId: customer._id,

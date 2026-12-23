@@ -44,7 +44,7 @@ export default function Subscription({ onStatusUpdate }) {
       } else {
         setSelectedTier('STARTER');
       }
-      const latestPending = (pmtRes.data || []).find(p => p.status === 'PENDING' && p.gateway === 'EASYPAISA');
+      const latestPending = (pmtRes.data || []).find(p => ['PENDING', 'PAYMENT_PENDING'].includes(p.status) && p.gateway === 'EASYPAISA');
       setPendingPayment(latestPending || null);
       if (onStatusUpdate) {
         onStatusUpdate(subRes.data);
@@ -145,18 +145,45 @@ export default function Subscription({ onStatusUpdate }) {
     }
   }
 
-  async function handleSimulateSandboxConfirmation() {
-    if (!pendingPayment?.trackerToken) return;
+  async function handleInitiateEasypaisa() {
+    setError('');
+    setSuccess('');
+    setEasypaisaLoading(true);
     try {
-      const { data } = await api.post('/subscription/simulate-confirmation', {
-        trackerToken: pendingPayment.trackerToken,
+      const { data } = await api.post('/subscription/easypaisa-initiate', {
+        planTier: selectedTier,
+        renewalMethod,
+      });
+      setPendingPayment({
+        trackerToken: data.gatewayTrackerToken,
+        gatewayTrackerToken: data.gatewayTrackerToken,
+        transactionReference: data.gatewayTrackerToken,
+        amount: data.amount,
+        status: data.status,
+        renewalType: renewalMethod,
+      });
+      setSuccess(data.message);
+      await fetchSubscriptionData();
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to initiate EasyPaisa payment session');
+    } finally {
+      setEasypaisaLoading(false);
+    }
+  }
+
+  async function handleSimulateSandboxConfirmation() {
+    const token = pendingPayment?.gatewayTrackerToken || pendingPayment?.trackerToken;
+    if (!token) return;
+    try {
+      const { data } = await api.post('/subscription/easypaisa-mock-webhook', {
+        gatewayTrackerToken: token,
       });
       if (pollTimerRef.current) clearInterval(pollTimerRef.current);
       setPendingPayment(null);
       setSuccess(data.message);
       await fetchSubscriptionData();
     } catch (err) {
-      setError(err.response?.data?.message || 'Simulation failed');
+      setError(err.response?.data?.message || 'Sandbox webhook trigger failed');
     }
   }
 
@@ -180,9 +207,9 @@ export default function Subscription({ onStatusUpdate }) {
   };
 
   const availablePlans = sub?.plans || [
-    { tier: 'STARTER', name: 'HQ Starter Wholesale Suite', pricePKR: 500, available: true, comingSoon: false },
-    { tier: 'GROWTH', name: 'HQ Growth Multi-Warehouse', pricePKR: 700, available: false, comingSoon: true, statusLabel: 'Coming Soon' },
-    { tier: 'ENTERPRISE', name: 'HQ Enterprise Wholesale Suite', pricePKR: null, available: false, comingSoon: true, statusLabel: 'Coming Soon' },
+    { tier: 'STARTER', name: 'Starter B2B Suite', pricePKR: 500, available: true, comingSoon: false },
+    { tier: 'GROWTH', name: 'Growth Multi-Warehouse Suite', pricePKR: 700, available: false, comingSoon: true, statusLabel: 'Coming Soon' },
+    { tier: 'ENTERPRISE', name: 'Enterprise B2B Suite', pricePKR: null, available: false, comingSoon: true, statusLabel: 'Coming Soon' },
   ];
   const activePlan = availablePlans.find(p => p.tier === selectedTier && p.available) || availablePlans[0];
 
@@ -419,7 +446,25 @@ export default function Subscription({ onStatusUpdate }) {
               Send <strong>PKR {activePlan.pricePKR.toLocaleString()}</strong> for <strong>{activePlan.name}</strong> from your Easypaisa App to the account below, then submit your Transaction ID (TID) for automatic verification.
             </p>
           </div>
-          <div style={{ padding: '0.6rem 0.9rem', backgroundColor: '#ecfdf5', border: '1px solid #6ee7b7', borderRadius: '0.375rem', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+            <button
+              type="button"
+              onClick={handleInitiateEasypaisa}
+              disabled={easypaisaLoading}
+              style={{
+                padding: '0.55rem 1rem',
+                backgroundColor: '#4f46e5',
+                color: '#fff',
+                border: 'none',
+                borderRadius: '0.375rem',
+                fontWeight: '700',
+                fontSize: '0.84rem',
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {easypaisaLoading ? 'Starting...' : 'Subscribe / Renew with EasyPaisa'}
+            </button>
+            <div style={{ padding: '0.6rem 0.9rem', backgroundColor: '#ecfdf5', border: '1px solid #6ee7b7', borderRadius: '0.375rem', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
             <div>
               <div style={{ fontSize: '0.68rem', fontWeight: '700', color: '#047857', textTransform: 'uppercase' }}>Official Easypaisa Account</div>
               <div style={{ fontSize: '1.1rem', fontWeight: '800', color: '#064e3b', fontFamily: 'monospace' }}>{easypaisaAccount.accountNumber}</div>
@@ -510,7 +555,7 @@ export default function Subscription({ onStatusUpdate }) {
                     onClick={handleSimulateSandboxConfirmation}
                     style={{ padding: '0.45rem 0.85rem', backgroundColor: '#f59e0b', color: '#fff', border: 'none', borderRadius: '0.375rem', fontSize: '0.8rem', fontWeight: '600', cursor: 'pointer' }}
                   >
-                    Simulate Sandbox Confirmation
+                    Trigger Sandbox Webhook (Dev)
                   </button>
                 )}
               </div>
@@ -572,8 +617,8 @@ export default function Subscription({ onStatusUpdate }) {
                         borderRadius: '9999px',
                         fontSize: '0.75rem',
                         fontWeight: '700',
-                        backgroundColor: p.status === 'SUCCESS' ? '#f0fdf4' : (p.status === 'PENDING' ? '#fffbeb' : '#fef2f2'),
-                        color: p.status === 'SUCCESS' ? '#16a34a' : (p.status === 'PENDING' ? '#b45309' : '#dc2626'),
+                        backgroundColor: p.status === 'SUCCESS' ? '#f0fdf4' : (['PENDING', 'PAYMENT_PENDING'].includes(p.status) ? '#fffbeb' : '#fef2f2'),
+                        color: p.status === 'SUCCESS' ? '#16a34a' : (['PENDING', 'PAYMENT_PENDING'].includes(p.status) ? '#b45309' : '#dc2626'),
                       }}
                     >
                       {p.status}

@@ -3,10 +3,12 @@ import crypto from 'node:crypto';
 import { z } from 'zod';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import SubscriptionPayment from '../models/SubscriptionPayment.js';
+import PaymentWebhookLog from '../models/PaymentWebhookLog.js';
 import {
   SUBSCRIPTION_PLANS,
   getEasypaisaMerchantAccount,
   getOrCreateSubscription,
+  initiateEasypaisaPayment,
   submitEasypaisaPayment,
   attemptAutoVerifyEasypaisaPayment,
   ingestEasypaisaReceipt,
@@ -83,8 +85,42 @@ router.get('/status', requireAuth, async (req, res, next) => {
   }
 });
 
+// POST /api/subscription/easypaisa-initiate - Create tracked PAYMENT_PENDING EasyPaisa session
+router.post('/easypaisa-initiate', requireAuth, requireRole('OrganizationOwner', 'admin'), async (req, res, next) => {
+  try {
+    const schema = z.object({
+      planTier: z.enum(['STARTER', 'GROWTH', 'ENTERPRISE']).optional(),
+      renewalMethod: z.enum(['MANUAL', 'AUTO_RENEW']).default('MANUAL'),
+    });
+    const data = schema.parse(req.body || {});
+    const session = await initiateEasypaisaPayment({
+      organizationId: req.user.organizationId,
+      planTier: data.planTier,
+      renewalMethod: data.renewalMethod,
+    });
+
+    await logAudit({
+      req,
+      organizationId: req.user.organizationId,
+      action: 'SUBSCRIPTION_EASYPAISA_INITIATED',
+      entityType: 'SubscriptionPayment',
+      entityId: session.paymentId,
+      summary: `Initiated EasyPaisa payment session ${session.gatewayTrackerToken} for PKR ${session.amount} (PAYMENT_PENDING)`,
+    });
+
+    res.status(201).json({
+      ok: true,
+      message: `EasyPaisa payment session created (${session.gatewayTrackerToken}). Awaiting confirmation.`,
+      ...session,
+    });
+  } catch (e) {
+    if (e.status === 400) return res.status(400).json({ message: e.message });
+    next(e);
+  }
+});
+
 // POST /api/subscription/easypaisa-submit - Submit Easypaisa transfer TID for +92 3319300535
-router.post('/easypaisa-submit', requireAuth, requireRole('admin'), async (req, res, next) => {
+router.post('/easypaisa-submit', requireAuth, requireRole('OrganizationOwner', 'admin'), async (req, res, next) => {
   try {
     const schema = z.object({
       planTier: z.enum(['STARTER', 'GROWTH', 'ENTERPRISE']).optional(),
@@ -134,7 +170,7 @@ router.post('/easypaisa-check', requireAuth, async (req, res, next) => {
     const pending = await SubscriptionPayment.findOne({
       organizationId: req.user.organizationId,
       gateway: 'EASYPAISA',
-      status: 'PENDING',
+      status: { $in: ['PENDING', 'PAYMENT_PENDING'] },
     }).sort({ createdAt: -1 });
 
     if (!pending) {
@@ -170,6 +206,16 @@ async function handleEasypaisaWebhook(req, res) {
     });
 
     if (!isValid) {
+      await PaymentWebhookLog.create({
+        gateway: 'EASYPAISA',
+        eventType: 'WEBHOOK_RECEIVED',
+        gatewayTrackerToken: payload?.data?.token || payload?.trackerToken || undefined,
+        transactionReference: payload?.data?.ref || payload?.transactionReference || undefined,
+        signatureValid: false,
+        status: 'REJECTED_INVALID_SIGNATURE',
+        payload: payload || {},
+        responseSummary: 'HMAC-SHA256 signature verification failed',
+      }).catch(() => {});
       return res.status(401).json({ error: 'INVALID_SIGNATURE', message: 'Cryptographic webhook signature verification failed' });
     }
 
@@ -178,6 +224,7 @@ async function handleEasypaisaWebhook(req, res) {
     const amount = payload?.data?.amount !== undefined ? payload?.data?.amount : payload?.amount;
     const currency = payload?.data?.currency || payload?.currency;
     const senderAccount = payload?.data?.senderAccount || payload?.senderAccount;
+    const eventId = payload?.eventId || `wh_${trackerToken || ''}_${transactionReference || ''}`;
 
     if (!trackerToken || typeof trackerToken !== 'string') {
       return res.status(400).json({ error: 'BAD_REQUEST', message: 'Incomplete webhook payload: missing required trackerToken' });
@@ -195,6 +242,20 @@ async function handleEasypaisaWebhook(req, res) {
       return res.status(400).json({ error: 'BAD_REQUEST', message: 'Incomplete webhook payload: missing required transactionReference' });
     }
 
+    // Replay attack / idempotency guard
+    const priorEvent = await PaymentWebhookLog.findOne({
+      eventId,
+      status: 'PROCESSED',
+    }).catch(() => null);
+    if (priorEvent) {
+      return res.json({
+        ok: true,
+        received: true,
+        alreadyProcessed: true,
+        message: 'Duplicate webhook event ignored (idempotent).',
+      });
+    }
+
     const result = await ingestEasypaisaReceipt({
       trackerToken,
       transactionReference,
@@ -206,13 +267,44 @@ async function handleEasypaisaWebhook(req, res) {
     });
 
     if (!result.matched) {
+      await PaymentWebhookLog.create({
+        gateway: 'EASYPAISA',
+        eventType: 'WEBHOOK_RECEIVED',
+        gatewayTrackerToken: trackerToken,
+        transactionReference,
+        signatureValid: true,
+        status: 'FAILED',
+        payload,
+        responseSummary: 'No matching payment record found',
+      }).catch(() => {});
       return res.status(400).json({ error: 'PAYMENT_VERIFICATION_FAILED', message: `Payment record not found for tracker: ${trackerToken || transactionReference}` });
     }
+
+    await PaymentWebhookLog.findOneAndUpdate(
+      { eventId },
+      {
+        organizationId: result.payment?.organizationId,
+        paymentId: result.payment?._id,
+        gateway: 'EASYPAISA',
+        eventType: 'WEBHOOK_RECEIVED',
+        eventId,
+        gatewayTrackerToken: trackerToken,
+        transactionReference,
+        signatureValid: true,
+        status: result.alreadyProcessed ? 'DUPLICATE_IGNORED' : 'PROCESSED',
+        payload,
+        responseSummary: result.alreadyProcessed ? 'Already processed' : 'Subscription activated/extended',
+        processedAt: new Date(),
+      },
+      { upsert: true, new: true }
+    ).catch(() => {});
 
     res.json({
       ok: true,
       received: true,
       alreadyProcessed: result.alreadyProcessed,
+      inGracePeriod: false,
+      hasActiveAccess: result.subscription.hasAccess(),
       subscriptionStatus: result.subscription.status,
       nextRenewalDate: result.subscription.currentPeriodEnd,
     });
@@ -321,8 +413,76 @@ router.post('/easypaisa-verify', async (req, res, next) => {
   }
 });
 
+// POST /api/subscription/easypaisa-mock-webhook - Strictly non-production sandbox webhook trigger
+router.post('/easypaisa-mock-webhook', requireAuth, requireRole('OrganizationOwner', 'admin'), async (req, res, next) => {
+  try {
+    if (process.env.NODE_ENV === 'production') {
+      return res.status(403).json({
+        error: 'FORBIDDEN_IN_PRODUCTION',
+        message: 'Mock webhook endpoint is strictly disabled in production.',
+      });
+    }
+
+    const schema = z.object({
+      gatewayTrackerToken: z.string().min(1).optional(),
+      trackerToken: z.string().min(1).optional(),
+    }).refine(d => Boolean(d.gatewayTrackerToken || d.trackerToken), {
+      message: 'gatewayTrackerToken or trackerToken is required',
+    });
+    const parsed = schema.parse(req.body);
+    const token = parsed.gatewayTrackerToken || parsed.trackerToken;
+
+    const payment = await SubscriptionPayment.findOne({
+      trackerToken: token,
+      organizationId: req.user.organizationId,
+    });
+    if (!payment) {
+      return res.status(404).json({ message: `Payment session not found for tracker ${token}` });
+    }
+
+    const tid = payment.transactionReference || `MOCK-EP-${Date.now()}`;
+    const result = await processPaymentConfirmation({
+      trackerToken: token,
+      transactionReference: tid,
+      amount: payment.amount,
+      currency: payment.currency || 'PKR',
+      gatewayData: { mockWebhook: true, triggeredBy: req.user.email },
+      performedBy: `EASYPAISA_MOCK_WEBHOOK (${req.user.name})`,
+      verificationSource: 'MOCK_WEBHOOK',
+    });
+
+    await PaymentWebhookLog.create({
+      organizationId: req.user.organizationId,
+      paymentId: payment._id,
+      gateway: 'EASYPAISA',
+      eventType: 'MOCK_WEBHOOK_TRIGGERED',
+      eventId: `mock_${token}_${Date.now()}`,
+      gatewayTrackerToken: token,
+      transactionReference: tid,
+      signatureValid: true,
+      status: result.alreadyProcessed ? 'DUPLICATE_IGNORED' : 'PROCESSED',
+      payload: { token, tid, amount: payment.amount, currency: 'PKR' },
+      responseSummary: 'Sandbox mock webhook activated subscription',
+      processedAt: new Date(),
+    }).catch(() => {});
+
+    res.json({
+      ok: true,
+      message: 'EasyPaisa sandbox webhook processed! Subscription is now ACTIVE.',
+      alreadyProcessed: result.alreadyProcessed,
+      inGracePeriod: false,
+      hasActiveAccess: result.subscription.hasAccess(),
+      subscriptionStatus: result.subscription.status,
+      nextRenewalDate: result.subscription.currentPeriodEnd,
+      gracePeriodEnd: result.subscription.gracePeriodEnd,
+    });
+  } catch (e) {
+    next(e);
+  }
+});
+
 // POST /api/subscription/simulate-confirmation - Non-production sandbox test helper only
-router.post('/simulate-confirmation', requireAuth, requireRole('admin'), async (req, res, next) => {
+router.post('/simulate-confirmation', requireAuth, requireRole('OrganizationOwner', 'admin'), async (req, res, next) => {
   try {
     if (process.env.NODE_ENV === 'production') {
       return res.status(403).json({
@@ -376,7 +536,7 @@ router.post('/simulate-confirmation', requireAuth, requireRole('admin'), async (
 });
 
 // PUT /api/subscription/renewal-preferences - Toggle Auto-Renew / Manual
-router.put('/renewal-preferences', requireAuth, requireRole('admin'), async (req, res, next) => {
+router.put('/renewal-preferences', requireAuth, requireRole('OrganizationOwner', 'admin'), async (req, res, next) => {
   try {
     const schema = z.object({
       renewalMethod: z.enum(['MANUAL', 'AUTO_RENEW']).optional(),
@@ -429,7 +589,7 @@ router.post('/run-auto-renew', async (req, res, next) => {
       return res.json({ ok: true, scope: 'global', processed: results.length, results });
     }
 
-    return requireAuth(req, res, () => requireRole('admin')(req, res, async () => {
+    return requireAuth(req, res, () => requireRole('OrganizationOwner', 'admin')(req, res, async () => {
       try {
         const results = await runAutomatedRenewalJob(req.user.organizationId);
         res.json({ ok: true, scope: 'organization', processed: results.length, results });

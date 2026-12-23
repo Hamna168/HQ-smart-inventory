@@ -5,6 +5,8 @@ import app from './app.js';
 import { connectDB } from './db.js';
 import { startCreditHoldScheduler, stopCreditHoldScheduler } from './jobs/creditHoldJob.js';
 import { startEasypaisaVerificationScheduler, stopEasypaisaVerificationScheduler } from './jobs/easypaisaVerificationJob.js';
+import { startSubscriptionLifecycleScheduler, stopSubscriptionLifecycleScheduler } from './jobs/subscriptionLifecycleJob.js';
+import { ensurePlatformAdmin } from './config/platformAdmin.js';
 
 const PORT = Number(process.env.PORT) || 5000;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -35,6 +37,7 @@ async function gracefulShutdown(signal) {
   console.log(`\n[Server] Received ${signal}. Starting graceful shutdown...`);
   stopCreditHoldScheduler();
   stopEasypaisaVerificationScheduler();
+  stopSubscriptionLifecycleScheduler();
 
   const forceExitTimer = setTimeout(() => {
     console.error('[Server] Forced exit after shutdown timeout.');
@@ -67,6 +70,7 @@ try {
   console.log(`Database Target: ${MONGO_URI.includes('127.0.0.1') || MONGO_URI.includes('localhost') ? 'Local MongoDB (Offline Mode Ready)' : 'Remote MongoDB Cluster'}`);
 
   await connectDB(MONGO_URI);
+  await ensurePlatformAdmin().catch((e) => console.warn('[Bootstrap] Platform admin seed skipped:', e.message));
 
   server = app.listen(PORT, HOST, () => {
     const localIps = getLocalIpAddresses();
@@ -80,9 +84,10 @@ try {
     console.log(`   - Mode:         ${process.env.NODE_ENV || 'development'}`);
     console.log(`======================================================\n`);
 
-    // Start background automated overdue credit-hold & Easypaisa verification jobs
+    // Start background automated overdue credit-hold, subscription lifecycle & Easypaisa verification jobs
     startCreditHoldScheduler();
     startEasypaisaVerificationScheduler();
+    startSubscriptionLifecycleScheduler();
   });
 
   // Prevent premature 502s behind reverse proxies (Render, Cloudflare, Nginx)

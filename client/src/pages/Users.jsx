@@ -9,7 +9,7 @@ export default function Users({ currentUser }) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [role, setRole] = useState('sales');
+  const [role, setRole] = useState('SalesRepresentative');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
@@ -38,7 +38,7 @@ export default function Users({ currentUser }) {
       setName('');
       setEmail('');
       setPassword('');
-      setRole('sales');
+      setRole('SalesRepresentative');
       setSuccess('Staff account created successfully!');
     } catch (err) {
       setError(err.response?.data?.message || 'Failed to create user');
@@ -81,9 +81,10 @@ export default function Users({ currentUser }) {
             />
             <input
               type="password"
-              placeholder="Initial Password (min 6 chars)"
+              placeholder="Initial Password (min 8 chars)"
               value={password}
               onChange={e => setPassword(e.target.value)}
+              minLength={8}
               required
               style={styles.input}
             />
@@ -92,10 +93,10 @@ export default function Users({ currentUser }) {
               onChange={e => setRole(e.target.value)}
               style={styles.input}
             >
-              <option value="sales">Sales Representative</option>
-              <option value="manager">Inventory Manager</option>
-              <option value="accountant">Accountant</option>
-              <option value="admin">Administrator</option>
+              <option value="SalesRepresentative">Sales Representative</option>
+              <option value="WarehouseManager">Warehouse Manager</option>
+              <option value="Accountant">Accountant</option>
+              <option value="OrganizationOwner">Organization Owner</option>
             </select>
             <button type="submit" style={styles.primaryBtn}>Register Staff</button>
           </form>
@@ -139,7 +140,7 @@ export default function Users({ currentUser }) {
                     </span>
                   </td>
                   <td style={styles.td}>
-                    {currentUser.role === 'admin' && currentUser.id !== u._id && (
+                    {['OrganizationOwner', 'admin', 'Admin', 'SuperAdmin'].includes(currentUser.role) && currentUser.id !== u._id && (
                       <button onClick={() => toggleStatus(u._id)} style={styles.actionBtn}>
                         {u.isActive ? 'Disable' : 'Enable'}
                       </button>

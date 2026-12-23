@@ -11,9 +11,11 @@ import { requireAuth } from '../middleware/auth.js';
 import { logAudit } from '../services/auditLogger.js';
 import { getDefaultOrganization } from '../services/organizationService.js';
 import Organization from '../models/Organization.js';
+import Subscription from '../models/Subscription.js';
 import { getOrCreateSubscription } from '../services/subscriptionService.js';
 import { ensureDefaultAccounts } from '../services/accountingService.js';
 import { sendPasswordResetEmail } from '../services/mailer.js';
+import { runInTransaction } from '../utils/withTransaction.js';
 
 const router = Router();
 const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 20 });
@@ -74,62 +76,114 @@ router.post('/login', loginLimiter, async (req, res, next) => {
       summary: `User ${user.name} logged in successfully`,
     });
 
-    res.json({ id: user.id, name: user.name, role: user.role, organizationId: user.organizationId });
+    const org = await Organization.findById(user.organizationId);
+
+    res.json({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      organizationId: user.organizationId,
+      organizationName: org?.name || '',
+      organization: org ? {
+        _id: org._id,
+        name: org.name,
+        code: org.code,
+        currency: org.currency,
+        taxRate: org.taxRate,
+        ntn: org.ntn,
+        strn: org.strn,
+        contactEmail: org.contactEmail,
+        phone: org.phone,
+        logoUrl: org.logoUrl,
+        address: org.address,
+      } : null,
+    });
   } catch (e) { next(e); }
 });
 
 const registerSchema = z.object({
-  name: z.string().min(2),
-  email: z.string().email(),
+  name: z.string().trim().min(2, 'Full name must be at least 2 characters'),
+  email: z.string().trim().email('Please enter a valid business email address'),
   password: z.string().min(8, 'Password must be at least 8 characters'),
-  organizationName: z.string().min(2),
+  organizationName: z.string().trim().min(2, 'Company / Organization name must be at least 2 characters'),
 });
 
 router.post('/register', loginLimiter, async (req, res, next) => {
   try {
     const { name, email, password, organizationName } = registerSchema.parse(req.body);
+    const normalizedEmail = email.toLowerCase();
 
-    const existingUser = await User.findOne({ email: email.toLowerCase() });
+    const existingUser = await User.findOne({ email: normalizedEmail });
     if (existingUser) {
-      return res.status(400).json({ message: 'An account with this email already exists' });
+      return res.status(409).json({ message: 'An account with this email already exists.' });
     }
 
-    // Generate unique organization code
-    const baseCode = organizationName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 6).toUpperCase() || 'HQ';
-    const uniqueSuffix = Math.floor(1000 + Math.random() * 9000);
+    // Generate unique organization code and org-scoped warehouse code (avoids global Warehouse.code collision)
+    const baseCode = organizationName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 6).toUpperCase() || 'ORG';
+    const uniqueSuffix = crypto.randomBytes(3).toString('hex').toUpperCase();
     const orgCode = `${baseCode}-${uniqueSuffix}`;
-
-    const org = await Organization.create({
-      name: organizationName,
-      code: orgCode,
-      currency: 'PKR',
-      isActive: true,
-    });
-
-    // Bootstrap Chart of Accounts & Primary Warehouse so new tenants are operational on day 1
-    await ensureDefaultAccounts(org._id);
-    const defaultWh = await Warehouse.create({
-      organizationId: org._id,
-      name: 'Main Warehouse',
-      code: 'WH-MAIN',
-      warehouseCode: 'WH-MAIN',
-      type: 'CENTRAL_HUB',
-      isActive: true,
-    });
-
+    const warehouseCode = `WH-${orgCode}`;
     const passwordHash = await bcrypt.hash(password, 12);
-    const user = await User.create({
-      name,
-      email: email.toLowerCase(),
-      passwordHash,
-      role: 'admin',
-      organizationId: org._id,
-      assignedWarehouseId: defaultWh._id,
-      isActive: true,
-    });
 
-    // Initialize 14-day full-access TRIAL Subscription (SRS §2.8.3)
-    const sub = await getOrCreateSubscription(org._id);
+    const now = new Date();
+    const trialEnd = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000);
+    const graceEnd = new Date(trialEnd.getTime() + 3 * 24 * 60 * 60 * 1000);
+
+    const { org, user, sub } = await runInTransaction(async (session) => {
+      const saveOpts = session ? { session } : {};
+
+      const [createdOrg] = await Organization.create([{
+        name: organizationName,
+        code: orgCode,
+        currency: 'PKR',
+        isActive: true,
+      }], saveOpts);
+
+      // Bootstrap Chart of Accounts & Primary Warehouse so new tenants are operational on day 1
+      await ensureDefaultAccounts(createdOrg._id, session);
+
+      const [defaultWh] = await Warehouse.create([{
+        organizationId: createdOrg._id,
+        name: 'Main Warehouse',
+        code: warehouseCode,
+        warehouseCode,
+        isMain: true,
+      }], saveOpts);
+
+      const [createdUser] = await User.create([{
+        name,
+        email: normalizedEmail,
+        passwordHash,
+        role: 'OrganizationOwner',
+        organizationId: createdOrg._id,
+        assignedWarehouseId: defaultWh._id,
+        isActive: true,
+      }], saveOpts);
+
+      // Initialize 14-day full-access TRIAL Subscription with 3-day grace period
+      const [createdSub] = await Subscription.create([{
+        organizationId: createdOrg._id,
+        planTier: 'STARTER',
+        planId: 'STARTER_B2B_MONTHLY',
+        planName: 'Starter B2B Suite',
+        amount: 500,
+        currency: 'PKR',
+        billingInterval: 'MONTHLY',
+        renewalMethod: 'MANUAL',
+        autoRenew: false,
+        status: 'TRIAL',
+        currentPeriodStart: now,
+        currentPeriodEnd: trialEnd,
+        gracePeriodEnd: graceEnd,
+        auditTrail: [{
+          action: 'SUBSCRIPTION_TRIAL_STARTED',
+          details: `Initialized 14-day full-access trial valid through ${trialEnd.toISOString().split('T')[0]}.`,
+        }],
+      }], saveOpts);
+
+      return { org: createdOrg, user: createdUser, sub: createdSub };
+    });
 
     const token = jwt.sign(
       {
@@ -159,7 +213,7 @@ router.post('/register', loginLimiter, async (req, res, next) => {
       action: 'ORGANIZATION_REGISTERED',
       entityType: 'Organization',
       entityId: org._id,
-      summary: `New customer organization '${org.name}' and admin user '${user.name}' registered (14-day trial active)`,
+      summary: `New customer organization '${org.name}' and owner '${user.name}' (OrganizationOwner) registered (14-day trial active)`,
     });
 
     res.status(201).json({
@@ -169,15 +223,34 @@ router.post('/register', loginLimiter, async (req, res, next) => {
       role: user.role,
       organizationId: org._id,
       organizationName: org.name,
+      organization: {
+        _id: org._id,
+        name: org.name,
+        code: org.code,
+        currency: org.currency,
+        taxRate: org.taxRate,
+        ntn: org.ntn,
+        strn: org.strn,
+        contactEmail: org.contactEmail,
+        phone: org.phone,
+        logoUrl: org.logoUrl,
+        address: org.address,
+      },
       subscriptionStatus: sub.getComputedStatus(),
       subscription: {
         status: sub.getComputedStatus(),
         hasAccess: sub.hasAccess(),
+        hasActiveAccess: sub.hasAccess(),
         currentPeriodEnd: sub.currentPeriodEnd,
         gracePeriodEnd: sub.gracePeriodEnd,
       },
     });
   } catch (e) {
+    if (e?.code === 11000) {
+      return res.status(409).json({
+        message: 'A duplicate record conflict occurred while creating your organization. Please try again or use a different email.',
+      });
+    }
     next(e);
   }
 });
@@ -311,16 +384,33 @@ router.get('/me', requireAuth, async (req, res, next) => {
     const u = await User.findById(req.user.id);
     if (!u) return res.status(404).json({ message: 'User not found' });
 
-    let orgName = 'HQ Inventory';
+    let orgName = '';
+    let orgData = null;
     let subData = null;
 
     if (u.organizationId) {
       const org = await Organization.findById(u.organizationId);
-      if (org) orgName = org.name;
+      if (org) {
+        orgName = org.name;
+        orgData = {
+          _id: org._id,
+          name: org.name,
+          code: org.code,
+          currency: org.currency,
+          taxRate: org.taxRate,
+          ntn: org.ntn,
+          strn: org.strn,
+          contactEmail: org.contactEmail,
+          phone: org.phone,
+          logoUrl: org.logoUrl,
+          address: org.address,
+        };
+      }
       const sub = await getOrCreateSubscription(u.organizationId);
       subData = {
         status: sub.getComputedStatus(),
         hasAccess: sub.hasAccess(),
+        hasActiveAccess: sub.hasAccess(),
         currentPeriodEnd: sub.currentPeriodEnd,
         gracePeriodEnd: sub.gracePeriodEnd,
         renewalMethod: sub.renewalMethod,
@@ -335,6 +425,7 @@ router.get('/me', requireAuth, async (req, res, next) => {
       role: u.role,
       organizationId: u.organizationId,
       organizationName: orgName,
+      organization: orgData,
       subscription: subData,
     });
   } catch (e) { next(e); }

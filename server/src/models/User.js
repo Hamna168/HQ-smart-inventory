@@ -9,7 +9,7 @@ const userSchema = new mongoose.Schema({
     type: String,
     enum: [
       'admin', 'manager', 'sales', 'accountant',
-      'Admin', 'WarehouseManager', 'SalesRepresentative', 'Accountant',
+      'Admin', 'SuperAdmin', 'OrganizationOwner', 'WarehouseManager', 'SalesRepresentative', 'Accountant',
     ],
     required: true,
   },

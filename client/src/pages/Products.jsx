@@ -233,7 +233,7 @@ export default function Products() {
     const rows = parsed.map(r => ({
       sku: r.sku || r.SKU || '',
       name: r.name || r.Name || r.productName || '',
-      category: r.category || r.Category || 'General Wholesale',
+      category: r.category || r.Category || 'B2B Distribution',
       brand: r.brand || r.Brand || '',
       baseUnit: r.baseUnit || r.BaseUnit || 'Piece',
       costPrice: Number(r.costPrice ?? r.CostPrice ?? 0) || 0,
@@ -364,7 +364,7 @@ export default function Products() {
           <div style={styles.card}>
             <h3 style={styles.cardTitle}>Add Product (Universal Catalog)</h3>
             <p style={{ fontSize: '0.8rem', color: '#64748b', margin: '0 0 12px 0' }}>
-              Supports dynamic attributes, packaging conversions & tiered wholesale volume pricing.
+              Supports dynamic attributes, packaging conversions &amp; tiered B2B volume pricing.
             </p>
 
             <form onSubmit={addProduct} style={styles.formGroup}>

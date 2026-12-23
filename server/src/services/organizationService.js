@@ -8,7 +8,7 @@ export async function getDefaultOrganization() {
   let org = await Organization.findOne({ isActive: true }).sort({ createdAt: 1 });
   if (!org) {
     org = await Organization.create({
-      name: 'HQ Enterprise Wholesale',
+      name: 'Enterprise B2B Distribution',
       code: 'HQ-MAIN',
       currency: 'USD',
       taxRate: 5.0,

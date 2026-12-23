@@ -3,9 +3,11 @@ import { api } from '../api';
 import { generateInvoicePDF, generateDeliveryNotePDF } from '../utils/pdf';
 import { printThermalReceipt, printThermalPackingSlip } from '../utils/thermalPrint';
 import { useCurrency } from '../context/CurrencyContext';
+import { useOrganization } from '../context/OrganizationContext';
 
 export default function POS() {
   const { formatPrice, activeCurrency } = useCurrency();
+  const { organization } = useOrganization();
   const [products, setProducts] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [selectedCustomerId, setSelectedCustomerId] = useState('');
@@ -242,16 +244,16 @@ export default function POS() {
                       <td style={{ ...styles.td, fontWeight: '700', color: '#16a34a' }}>{formatPrice(s.grandTotal)}</td>
                       <td style={styles.td}><span style={styles.paymentBadge}>{s.paymentMethod.toUpperCase()}</span></td>
                       <td style={{ ...styles.td, display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                        <button onClick={() => generateInvoicePDF(s, activeCurrency.symbol)} style={styles.pdfBtn} title="Download PDF Tax Invoice">
+                        <button onClick={() => generateInvoicePDF(s, activeCurrency.symbol, organization)} style={styles.pdfBtn} title="Download PDF Tax Invoice">
                           📄 PDF
                         </button>
-                        <button onClick={() => printThermalReceipt(s, activeCurrency.symbol)} style={styles.thermalBtn} title="Print 80mm Thermal Receipt">
+                        <button onClick={() => printThermalReceipt(s, activeCurrency.symbol, organization)} style={styles.thermalBtn} title="Print 80mm Thermal Receipt">
                           🖨️ Receipt
                         </button>
-                        <button onClick={() => generateDeliveryNotePDF(s)} style={styles.dnBtn} title="Generate Delivery Note Packing Slip">
+                        <button onClick={() => generateDeliveryNotePDF(s, organization)} style={styles.dnBtn} title="Generate Delivery Note Packing Slip">
                           📦 DN
                         </button>
-                        <button onClick={() => printThermalPackingSlip(s)} style={styles.thermalSlipBtn} title="Thermal Packing Slip">
+                        <button onClick={() => printThermalPackingSlip(s, organization)} style={styles.thermalSlipBtn} title="Thermal Packing Slip">
                           🏷️ Slip
                         </button>
                       </td>
@@ -398,19 +400,19 @@ export default function POS() {
                 </div>
                 <div style={{ display: 'flex', gap: '6px', marginTop: '8px', flexWrap: 'wrap' }}>
                   <button
-                    onClick={() => generateInvoicePDF(successInvoice, activeCurrency.symbol)}
+                    onClick={() => generateInvoicePDF(successInvoice, activeCurrency.symbol, organization)}
                     style={styles.downloadReceiptBtn}
                   >
                     📄 PDF Invoice
                   </button>
                   <button
-                    onClick={() => printThermalReceipt(successInvoice, activeCurrency.symbol)}
+                    onClick={() => printThermalReceipt(successInvoice, activeCurrency.symbol, organization)}
                     style={styles.printThermalBtn}
                   >
                     🖨️ Thermal Receipt
                   </button>
                   <button
-                    onClick={() => generateDeliveryNotePDF(successInvoice)}
+                    onClick={() => generateDeliveryNotePDF(successInvoice, organization)}
                     style={styles.dnBtn}
                   >
                     📦 Delivery Note
