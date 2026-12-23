@@ -1,60 +1,22 @@
 /**
- * Crisp, minimalist geometric SVG brand mark (interlocking cubes / ledger nodes)
- * designed for B2B enterprise SaaS — scalable across login, sidebar, favicon & loading states.
+ * Crisp HQ isometric cube brand mark loaded from /hq-logo.png.
+ * Scales cleanly across login, sidebar, favicon & loading states without stretching.
  */
 export function BrandMark({ size = 36, title = 'HQ Smart Inventory' }) {
   return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
+    <img
+      src="/hq-logo.png"
+      alt={title}
       width={size}
       height={size}
-      viewBox="0 0 48 48"
-      fill="none"
-      role="img"
-      aria-label={title}
-      style={{ display: 'block', flexShrink: 0 }}
-    >
-      <rect width="48" height="48" rx="12" fill="#0F172A" />
-      <path
-        d="M24 7L39 15.6V32.4L24 41L9 32.4V15.6L24 7Z"
-        stroke="#6366F1"
-        strokeWidth="2.2"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M24 7L39 15.6L24 24.2L9 15.6L24 7Z"
-        fill="#4F46E5"
-        fillOpacity="0.35"
-      />
-      <path
-        d="M24 24.2V41"
-        stroke="#818CF8"
-        strokeWidth="2"
-        strokeLinecap="round"
-      />
-      <path
-        d="M9 15.6L24 24.2L39 15.6"
-        stroke="#818CF8"
-        strokeWidth="2"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M24 14.5L31.5 18.8V27.4L24 31.7L16.5 27.4V18.8L24 14.5Z"
-        fill="#6366F1"
-        fillOpacity="0.92"
-        stroke="#E0E7FF"
-        strokeWidth="1.3"
-        strokeLinejoin="round"
-      />
-      <circle
-        cx="24"
-        cy="23.1"
-        r="2.6"
-        fill="#0F172A"
-        stroke="#FFFFFF"
-        strokeWidth="1.4"
-      />
-    </svg>
+      style={{
+        display: 'block',
+        width: `${size}px`,
+        height: `${size}px`,
+        objectFit: 'contain',
+        flexShrink: 0,
+      }}
+    />
   );
 }
 
