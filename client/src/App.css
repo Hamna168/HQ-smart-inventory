@@ -364,20 +364,8 @@
 .login-aside-brand, .login-mobile-brand {
   display: flex;
   align-items: center;
-  gap: 10px;
-  font-size: 14px;
-  font-weight: 800;
-}
-
-.login-aside-brand span, .login-mobile-brand span {
-  width: 38px;
-  height: 38px;
-  display: grid;
-  place-items: center;
-  border-radius: 10px;
-  background: #2f6fed;
-  color: #fff;
-  font-size: 13px;
+  gap: 12px;
+  margin-bottom: 32px;
 }
 
 .login-aside-copy {

@@ -83,7 +83,7 @@ export function printThermalReceipt(sale, currencySymbol = 'Rs. ', organization 
   printWindow.document.close();
 }
 
-// White-labeled Thermal Packing Slip Generator (NFR-4.2)
+// White-labeled Thermal Packing Slip Generator
 export function printThermalPackingSlip(order, organization = null) {
   const printWindow = window.open('', '_blank', 'width=350,height=600');
   if (!printWindow) return;

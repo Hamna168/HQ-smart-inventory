@@ -63,7 +63,7 @@ function getOrgHeaderDetails(organization, fallbackObj = null) {
 }
 
 /**
- * Generates a white-labeled Tax Invoice PDF for Sales or B2B Sales Orders (FR-5.3, NFR-4.2)
+ * Generates a white-labeled Tax Invoice PDF for Sales or B2B Sales Orders
  */
 export function generateInvoicePDF(sale, currencySymbol = 'Rs. ', organization = null) {
   try {
@@ -209,7 +209,7 @@ export function generateInvoicePDF(sale, currencySymbol = 'Rs. ', organization =
 }
 
 /**
- * Generates a white-labeled Warehouse Delivery Note / Packing Slip PDF (NFR-4.2)
+ * Generates a white-labeled Warehouse Delivery Note / Packing Slip PDF
  */
 export function generateDeliveryNotePDF(order, organization = null) {
   try {

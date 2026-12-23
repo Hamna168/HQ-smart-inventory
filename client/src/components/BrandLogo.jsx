@@ -59,13 +59,13 @@ export function BrandMark({ size = 36, title = 'HQ Smart Inventory' }) {
 }
 
 /**
- * Clickable icon + wordmark lockup.
- * Pass `wordmark` to display a white-label tenant name or default platform wordmark on public screens.
+ * Clickable single-row horizontal icon + wordmark lockup.
  */
 export function BrandLogo({
   size = 36,
   wordmark = 'HQ Smart Inventory',
-  subtitle = 'Enterprise Operations',
+  badge = '',
+  subtitle = '',
   theme = 'dark', // 'dark' (light text) | 'light' (dark text)
   onClick,
 }) {
@@ -79,26 +79,56 @@ export function BrandLogo({
       aria-label={wordmark}
       style={{
         display: 'inline-flex',
+        flexDirection: 'row',
         alignItems: 'center',
-        gap: '10px',
+        gap: '12px',
         background: 'none',
         border: 'none',
         padding: 0,
         cursor: onClick ? 'pointer' : 'default',
         textAlign: 'left',
+        minWidth: 0,
       }}
     >
       <BrandMark size={size} title={wordmark} />
-      <span style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.15 }}>
-        <strong style={{ fontSize: '1rem', fontWeight: 700, color: titleColor, letterSpacing: '-0.02em' }}>
-          {wordmark}
-        </strong>
+      <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', minWidth: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'nowrap' }}>
+          <strong
+            style={{
+              fontSize: '1.05rem',
+              fontWeight: 700,
+              color: titleColor,
+              letterSpacing: '-0.02em',
+              whiteSpace: 'nowrap',
+              lineHeight: 1.2,
+            }}
+          >
+            {wordmark}
+          </strong>
+          {badge ? (
+            <span
+              style={{
+                fontSize: '0.65rem',
+                fontWeight: 600,
+                color: theme === 'dark' ? '#C7D2FE' : '#4338CA',
+                backgroundColor: theme === 'dark' ? 'rgba(99, 102, 241, 0.2)' : '#EEF2FF',
+                border: theme === 'dark' ? '1px solid rgba(129, 140, 248, 0.35)' : '1px solid #C7D2FE',
+                borderRadius: '9999px',
+                padding: '2px 8px',
+                whiteSpace: 'nowrap',
+                lineHeight: 1.4,
+              }}
+            >
+              {badge}
+            </span>
+          ) : null}
+        </div>
         {subtitle ? (
-          <span style={{ fontSize: '0.72rem', fontWeight: 500, color: subColor, marginTop: '2px' }}>
+          <div style={{ fontSize: '0.72rem', fontWeight: 500, color: subColor, marginTop: '2px', whiteSpace: 'nowrap' }}>
             {subtitle}
-          </span>
+          </div>
         ) : null}
-      </span>
+      </div>
     </button>
   );
 }

@@ -64,7 +64,7 @@ export default function SalesOrders() {
     { invoiceId: '', amountAllocated: '' },
   ]);
 
-  // Universal Hardware Barcode Scanner (SRS NFR-4.1)
+  // Universal Hardware Barcode Scanner
   useBarcodeScanner((barcode) => {
     const match = products.find(p =>
       (p.sku || '').toUpperCase() === barcode.toUpperCase() ||
@@ -177,7 +177,7 @@ export default function SalesOrders() {
       setOrders([data, ...orders]);
       setShowCreateSO(false);
       setSoItems([{ variantSku: '', productName: '', quantity: '1', unitPrice: '0.00' }]);
-      setSuccess(`B2B Sales Order ${data.orderNumber} created (FR-5.1 Credit Guardrail Passed).`);
+      setSuccess(`B2B Sales Order ${data.orderNumber} created.`);
     } catch (e) {
       setError(e.response?.data?.message || 'Order creation failed');
     }
@@ -208,7 +208,7 @@ export default function SalesOrders() {
       const { data } = await api.patch(`/sales-orders/${order._id}/dispatch`);
       setOrders(orders.map(o => o._id === data.order._id ? data.order : o));
       setInvoices([data.invoice, ...invoices]);
-      setSuccess(`Order ${order.orderNumber} dispatched! Invoice ${data.invoice.invoiceNumber} generated. Historical COGS recorded (FR-5.3, FR-5.4).`);
+      setSuccess(`Order ${order.orderNumber} dispatched! Invoice ${data.invoice.invoiceNumber} generated. Historical COGS recorded.`);
       fetchData();
     } catch (e) {
       setError(e.response?.data?.message || 'Dispatch failed');
@@ -250,7 +250,7 @@ export default function SalesOrders() {
     try {
       const { data } = await api.patch(`/rma/${rma._id}/process`);
       setRmas(rmas.map(r => r._id === data._id ? data : r));
-      setSuccess(`RMA ${rma.rmaNumber} processed. Credit Note ${data.creditNoteNumber} issued. Customer balance reduced by $${data.creditNoteAmount} (FR-5.5).`);
+      setSuccess(`RMA ${rma.rmaNumber} processed. Credit Note ${data.creditNoteNumber} issued. Customer balance reduced by $${data.creditNoteAmount}.`);
       fetchData();
     } catch (e) {
       setError(e.response?.data?.message || 'Processing failed');
@@ -283,7 +283,7 @@ export default function SalesOrders() {
       setPayAmount('');
       setPayNotes('');
       setPayAllocations([{ invoiceId: '', amountAllocated: '' }]);
-      setSuccess(`Lump-sum payment ${data.paymentNumber} of $${data.totalAmount} settled across ${allocations.length} invoices (FR-5.6).`);
+      setSuccess(`Lump-sum payment ${data.paymentNumber} of $${data.totalAmount} settled across ${allocations.length} invoices.`);
       fetchData();
     } catch (e) {
       setError(e.response?.data?.message || 'Payment allocation failed');
@@ -342,7 +342,7 @@ export default function SalesOrders() {
 
           {showCreateSO && (
             <div style={{ ...styles.card, marginBottom: '24px' }}>
-              <h3 style={styles.cardTitle}>Create B2B Sales Order (FR-5.1 Credit Guardrails)</h3>
+              <h3 style={styles.cardTitle}>Create B2B Sales Order</h3>
               <form onSubmit={handleCreateSO} style={styles.formGroup}>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
                   <div>
@@ -406,7 +406,7 @@ export default function SalesOrders() {
                 {/* Line items */}
                 <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: '16px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                    <label style={styles.label}>B2B Line Items (Supports Tiered Pricing FR-2.3)</label>
+                    <label style={styles.label}>B2B Line Items (Supports Tiered Pricing)</label>
                     <button
                       type="button"
                       onClick={() => setSoItems([...soItems, { variantSku: '', productName: '', quantity: '1', unitPrice: '0.00' }])}
@@ -501,7 +501,7 @@ export default function SalesOrders() {
                     <th style={styles.th}>Customer</th>
                     <th style={styles.th}>Warehouse</th>
                     <th style={styles.th}>Grand Total</th>
-                    <th style={styles.th}>Status (Figure 2)</th>
+                    <th style={styles.th}>Status</th>
                     <th style={styles.th}>Payment Method</th>
                     <th style={styles.th}>Actions</th>
                   </tr>
@@ -642,7 +642,7 @@ export default function SalesOrders() {
 
           {showCreateRMA && (
             <div style={{ ...styles.card, marginBottom: '24px' }}>
-              <h3 style={styles.cardTitle}>Authorize Return Merchandise (RMA) — FR-5.5</h3>
+              <h3 style={styles.cardTitle}>Authorize Return Merchandise (RMA)</h3>
               <form onSubmit={handleCreateRMA} style={styles.formGroup}>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
                   <div>
@@ -816,13 +816,13 @@ export default function SalesOrders() {
         <div>
           <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '16px' }}>
             <button onClick={() => setShowCreatePayment(!showCreatePayment)} style={styles.primaryBtn}>
-              {showCreatePayment ? 'Close' : '+ Allocate Lump-Sum Payment (FR-5.6)'}
+              {showCreatePayment ? 'Close' : '+ Allocate Lump-Sum Payment'}
             </button>
           </div>
 
           {showCreatePayment && (
             <div style={{ ...styles.card, marginBottom: '24px' }}>
-              <h3 style={styles.cardTitle}>Lump-Sum Payment Allocation Across Open Invoices (FR-5.6)</h3>
+              <h3 style={styles.cardTitle}>Lump-Sum Payment Allocation Across Open Invoices</h3>
               <form onSubmit={handleRecordPayment} style={styles.formGroup}>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
                   <div>

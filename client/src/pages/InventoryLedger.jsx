@@ -86,7 +86,7 @@ export default function InventoryLedger() {
       setShowAdjustModal(false);
       setAdjSku('');
       setAdjReason('');
-      setSuccess(`Inventory adjusted for SKU ${adjSku}. Ledger record written (FR-3.3).`);
+      setSuccess(`Inventory adjusted for SKU ${adjSku}. Ledger record written.`);
       fetchData();
     } catch (e) {
       setError(e.response?.data?.message || 'Adjustment failed');
@@ -102,7 +102,7 @@ export default function InventoryLedger() {
 
   return (
     <div>
-      {/* Top Level Metric Cards (FR-3.1, FR-3.2, FR-3.5) */}
+      {/* Top Level Metric Cards */}
       <div style={styles.metricsGrid}>
         <div style={styles.metricCard}>
           <span style={styles.metricLabel}>Total Physical Stock (On-Hand)</span>
@@ -192,7 +192,7 @@ export default function InventoryLedger() {
         <div style={styles.modalOverlay}>
           <div style={styles.modalContent}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-              <h3 style={{ margin: 0, color: '#0f172a' }}>Ledger-Backed Stock Adjustment (FR-3.3)</h3>
+              <h3 style={{ margin: 0, color: '#0f172a' }}>Ledger-Backed Stock Adjustment</h3>
               <button onClick={() => setShowAdjustModal(false)} style={styles.closeBtn}>✕</button>
             </div>
             <p style={{ fontSize: '0.85rem', color: '#64748b', margin: '0 0 16px 0' }}>
@@ -300,7 +300,7 @@ export default function InventoryLedger() {
             <div>
               <h3 style={{ ...styles.cardTitle, marginBottom: '4px' }}>Warehouse Stock Balances</h3>
               <span style={{ fontSize: '0.8rem', color: '#64748b' }}>
-                Tracked per warehouse, variant SKU, batch number, and expiration date (FR-3.1).
+                Tracked per warehouse, variant SKU, batch number, and expiration date.
               </span>
             </div>
           </div>
@@ -314,7 +314,7 @@ export default function InventoryLedger() {
                   <th style={styles.th}>Warehouse</th>
                   <th style={styles.th}>On-Hand</th>
                   <th style={styles.th}>Reserved</th>
-                  <th style={styles.th}>Available Stock (FR-3.2)</th>
+                  <th style={styles.th}>Available Stock</th>
                   <th style={styles.th}>Quarantined</th>
                   <th style={styles.th}>Batch / Expiry</th>
                 </tr>
@@ -369,12 +369,12 @@ export default function InventoryLedger() {
         </div>
       )}
 
-      {/* Immutable Transaction Ledger Table (FR-3.3) */}
+      {/* Immutable Transaction Ledger Table */}
       {activeTab === 'ledger' && (
         <div style={styles.card}>
           <div style={styles.tableHeader}>
             <div>
-              <h3 style={{ ...styles.cardTitle, marginBottom: '4px' }}>Immutable Transaction Ledger (FR-3.3)</h3>
+              <h3 style={{ ...styles.cardTitle, marginBottom: '4px' }}>Immutable Transaction Ledger</h3>
               <span style={{ fontSize: '0.8rem', color: '#64748b' }}>
                 Audit-guarded historical ledger of every stock modification across warehouses.
               </span>

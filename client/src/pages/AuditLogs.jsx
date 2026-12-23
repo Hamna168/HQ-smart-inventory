@@ -89,7 +89,7 @@ export default function AuditLogs() {
             📜 Centralized Immutable Audit Trail
           </h2>
           <span style={{ fontSize: '0.88rem', color: '#64748b' }}>
-            Cryptographically sealed and tamper-proof log of all authentication, credit limits, pricing, and system operations (FR-1.3)
+            Cryptographically sealed and tamper-proof log of all authentication, credit limits, pricing, and system operations
           </span>
         </div>
         <div style={styles.badgeTotal}>

@@ -292,7 +292,7 @@ export default function Accounting() {
             <div style={{ fontSize: '1.4rem', fontWeight: '800', marginTop: '0.25rem' }}>
               {formatPrice(summary?.balances?.cashAndBank ?? summary?.totalLiquid ?? (Number(summary?.cashBalance || 0) + Number(summary?.bankBalance || 0)))}
             </div>
-            <span style={{ fontSize: '0.75rem', color: '#64748b' }}>Meezan, HBL & Cash on Hand</span>
+            <span style={{ fontSize: '0.75rem', color: '#64748b' }}>Cash &amp; Bank Accounts</span>
           </div>
 
           <div style={kpiCardStyle('#f0fdf4', '#15803d')}>

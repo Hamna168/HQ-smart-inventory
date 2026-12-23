@@ -96,7 +96,6 @@ export default function Users({ currentUser }) {
               <option value="SalesRepresentative">Sales Representative</option>
               <option value="WarehouseManager">Warehouse Manager</option>
               <option value="Accountant">Accountant</option>
-              <option value="OrganizationOwner">Organization Owner</option>
             </select>
             <button type="submit" style={styles.primaryBtn}>Register Staff</button>
           </form>

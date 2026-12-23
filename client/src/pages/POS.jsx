@@ -26,7 +26,7 @@ export default function POS() {
     fetchData();
   }, []);
 
-  // Hardware Barcode Scanner Input Intercept (NFR-4.1)
+  // Hardware Barcode Scanner Input Intercept
   // Captures USB/HID keyboard-emulated barcode scans directly without requiring focus shifts
   useEffect(() => {
     let buffer = '';
@@ -121,7 +121,7 @@ export default function POS() {
     setError('');
     setSuccessInvoice(null);
 
-    // Front-end credit validation before API call (FR-5.1)
+    // Front-end credit validation before API call
     if (paymentMethod === 'credit') {
       if (!selectedCustomer) {
         setError('Credit sales require selecting a registered B2B Customer.');
@@ -173,7 +173,7 @@ export default function POS() {
 
   return (
     <div>
-      {/* Hardware Scanner Feedback Banner (NFR-4.1) */}
+      {/* Hardware Scanner Feedback Banner */}
       {scannedFeedback && (
         <div style={styles.scannerBanner}>
           {scannedFeedback}
@@ -233,7 +233,7 @@ export default function POS() {
                     <th style={styles.th}>Customer</th>
                     <th style={styles.th}>Total</th>
                     <th style={styles.th}>Payment</th>
-                    <th style={styles.th}>Direct Print Services (NFR-4.2)</th>
+                    <th style={styles.th}>Direct Print Services</th>
                   </tr>
                 </thead>
                 <tbody>

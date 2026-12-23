@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'react';
 /**
  * Universal Hardware Barcode Scanner (HID Keyboard Emulation) Hook
  *
- * Implements SRS NFR-4.1:
+ * Hardware barcode scanner keyboard listener:
  * "Web data-entry screens broadly must capture hardware barcode scanners without manual focus shifts."
  *
  * Physical USB/Bluetooth 1D & 2D barcode scanners emulate an HID keyboard that streams

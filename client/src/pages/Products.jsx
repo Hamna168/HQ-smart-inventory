@@ -17,14 +17,14 @@ export default function Products() {
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState('');
   const [barcodeNotification, setBarcodeNotification] = useState('');
 
-  // Hardware Barcode Scanner Listener (SRS NFR-4.1)
+  // Hardware Barcode Scanner Listener
   useBarcodeScanner((barcode) => {
     setSearchQuery(barcode);
     setBarcodeNotification(`⚡ Hardware Barcode Intercept: Filtered catalog by "${barcode}"`);
     setTimeout(() => setBarcodeNotification(''), 4000);
   });
 
-  // Form states (Universal Catalog FR-2.1, FR-2.2, FR-2.3)
+  // Form states (Universal Catalog)
   const [sku, setSku] = useState('');
   const [name, setName] = useState('');
   const [category, setCategory] = useState('');
@@ -38,17 +38,17 @@ export default function Products() {
   const [baseUnit, setBaseUnit] = useState('Piece');
   const [newCategoryName, setNewCategoryName] = useState('');
 
-  // Dynamic Attributes State (FR-2.1)
+  // Dynamic Attributes State
   const [attributes, setAttributes] = useState([]);
   const [attrKey, setAttrKey] = useState('');
   const [attrVal, setAttrVal] = useState('');
 
-  // Unit Conversions State (FR-2.2)
+  // Unit Conversions State
   const [conversions, setConversions] = useState([]);
   const [unitName, setUnitName] = useState('');
   const [convFactor, setConvFactor] = useState('');
 
-  // Tiered Pricing State (FR-2.3)
+  // Tiered Pricing State
   const [tiers, setTiers] = useState([]);
   const [tierMin, setTierMin] = useState('');
   const [tierMax, setTierMax] = useState('');
@@ -193,7 +193,7 @@ export default function Products() {
       setAttributes([]);
       setConversions([]);
       setTiers([]);
-      setSuccess(`Product "${data.name}" added to universal catalog (FR-2.1, FR-2.2, FR-2.3).`);
+      setSuccess(`Product "${data.name}" added to universal catalog.`);
     } catch (err) {
       setError(err.response?.data?.message || 'Failed to add product');
     }
@@ -461,10 +461,10 @@ export default function Products() {
                 />
               </div>
 
-              {/* Dynamic Attributes (FR-2.1) */}
+              {/* Dynamic Attributes */}
               <div style={styles.subCard}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                  <span style={styles.subTitle}>Dynamic Attributes (FR-2.1)</span>
+                  <span style={styles.subTitle}>Dynamic Attributes</span>
                 </div>
                 <div style={{ display: 'flex', gap: '6px', marginBottom: '6px' }}>
                   <input
@@ -489,10 +489,10 @@ export default function Products() {
                 ))}
               </div>
 
-              {/* Packaging Unit Conversions (FR-2.2) */}
+              {/* Packaging Unit Conversions */}
               <div style={styles.subCard}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                  <span style={styles.subTitle}>Packaging Conversions (FR-2.2)</span>
+                  <span style={styles.subTitle}>Packaging Conversions</span>
                 </div>
                 <div style={{ display: 'flex', gap: '6px', marginBottom: '6px' }}>
                   <input
@@ -518,10 +518,10 @@ export default function Products() {
                 ))}
               </div>
 
-              {/* Tiered Volume Pricing (FR-2.3) */}
+              {/* Tiered Volume Pricing */}
               <div style={styles.subCard}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                  <span style={styles.subTitle}>Tiered Volume Pricing (FR-2.3)</span>
+                  <span style={styles.subTitle}>Tiered Volume Pricing</span>
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr auto', gap: '6px', marginBottom: '6px' }}>
                   <input

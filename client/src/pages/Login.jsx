@@ -99,7 +99,7 @@ export default function Login({ onLoggedIn }) {
           <BrandLogo
             size={38}
             wordmark="HQ Smart Inventory"
-            subtitle="B2B Enterprise SaaS"
+            badge="Enterprise"
             theme="dark"
             onClick={resetToLogin}
           />
@@ -143,7 +143,7 @@ export default function Login({ onLoggedIn }) {
                   cursor: 'pointer',
                 }}
               >
-                Sign In
+                Sign in
               </button>
               <button
                 type="button"
@@ -159,7 +159,7 @@ export default function Login({ onLoggedIn }) {
                   cursor: 'pointer',
                 }}
               >
-                Register Organization
+                Sign up
               </button>
             </div>
           )}

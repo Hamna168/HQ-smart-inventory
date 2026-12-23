@@ -40,7 +40,7 @@ export default function PurchaseOrders() {
   const [vendorClaimAmount, setVendorClaimAmount] = useState('0');
   const [vendorClaimReason, setVendorClaimReason] = useState('');
 
-  // Hardware Barcode Scanner Listener for Intake & Procurement (SRS NFR-4.1)
+  // Hardware Barcode Scanner Listener for Intake & Procurement
   useBarcodeScanner((barcode) => {
     const match = products.find(p =>
       (p.sku || '').toUpperCase() === barcode.toUpperCase() ||
@@ -174,7 +174,7 @@ export default function PurchaseOrders() {
       setPos([data, ...pos]);
       setNotes('');
       setPoItems([{ variantSku: '', productName: '', orderedQuantity: '10', unitCost: '10.00', unit: 'Piece' }]);
-      setSuccess(`Purchase Order ${data.poNumber} created (FR-4.1: Stock unchanged until GRN).`);
+      setSuccess(`Purchase Order ${data.poNumber} created (stock remains unchanged until GRN confirmation).`);
     } catch (e) {
       setError(e.response?.data?.message || 'Failed to create PO');
     }
@@ -250,7 +250,7 @@ export default function PurchaseOrders() {
       setGrns([data.grn, ...grns]);
       setPos(pos.map(p => p._id === data.po._id ? data.po : p));
       setGrnPo(null);
-      setSuccess(`GRN ${data.grn.grnNumber} processed. Inventory updated (FR-4.2). ${totalDamaged > 0 ? `Quarantined ${totalDamaged} units (FR-3.5).` : ''}`);
+      setSuccess(`GRN ${data.grn.grnNumber} processed. Inventory updated. ${totalDamaged > 0 ? `Quarantined ${totalDamaged} units.` : ''}`);
       fetchData();
     } catch (e) {
       setError(e.response?.data?.message || 'GRN reception failed');
@@ -365,7 +365,7 @@ export default function PurchaseOrders() {
               {/* Vendor Claim fields if damaged items present */}
               {grnItems.some(item => Number(item.damagedQuantity) > 0) && (
                 <div style={styles.quarantineCard}>
-                  <h4 style={{ margin: '0 0 8px 0', color: '#991b1b' }}>⚠️ Quarantine & Vendor Credit Claim (FR-3.5)</h4>
+                  <h4 style={{ margin: '0 0 8px 0', color: '#991b1b' }}>⚠️ Quarantine &amp; Vendor Credit Claim</h4>
                   <p style={{ fontSize: '0.8rem', color: '#7f1d1d', margin: '0 0 12px 0' }}>
                     Damaged items will be isolated into quarantined non-sellable stock and logged to the Inventory Ledger.
                   </p>
@@ -410,7 +410,7 @@ export default function PurchaseOrders() {
           <div style={styles.card}>
             <h3 style={styles.cardTitle}>Issue Purchase Order</h3>
             <p style={{ fontSize: '0.8rem', color: '#64748b', margin: '0 0 16px 0' }}>
-              Drafts and approvals do not modify available inventory until physical GRN receipt (FR-4.1).
+              Drafts and approvals do not modify available inventory until physical GRN receipt.
             </p>
 
             <form onSubmit={handleCreatePo} style={styles.formGroup}>
@@ -444,7 +444,7 @@ export default function PurchaseOrders() {
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
                 <div>
-                  <label style={styles.label}>Billing Currency (FR-4.3)</label>
+                  <label style={styles.label}>Billing Currency</label>
                   <select value={currency} onChange={e => setCurrency(e.target.value)} style={styles.input}>
                     <option value="USD">USD ($)</option>
                     <option value="EUR">EUR (€)</option>
@@ -562,7 +562,7 @@ export default function PurchaseOrders() {
                     <th style={styles.th}>Supplier</th>
                     <th style={styles.th}>Destination</th>
                     <th style={styles.th}>Subtotal</th>
-                    <th style={styles.th}>Status (Figure 3)</th>
+                    <th style={styles.th}>Status</th>
                     <th style={styles.th}>Actions</th>
                   </tr>
                 </thead>
