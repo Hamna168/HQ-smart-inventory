@@ -229,7 +229,7 @@ export default function Login({ onLoggedIn }) {
                   type="email"
                   value={email}
                   onChange={e => setEmail(e.target.value)}
-                  placeholder="name@company.com"
+                  placeholder="abc.com"
                   required
                 />
               </div>
