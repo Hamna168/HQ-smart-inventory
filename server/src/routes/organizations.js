@@ -27,7 +27,9 @@ import RMA from '../models/RMA.js';
 import Account from '../models/Account.js';
 import JournalEntry from '../models/JournalEntry.js';
 import AuditLog from '../models/AuditLog.js';
-import { requireAuth, requireRole, requirePlatformAdmin, PLATFORM_ADMIN_ROLES } from '../middleware/auth.js';
+import Conversation from '../models/Conversation.js';
+import Message from '../models/Message.js';
+import { requireAuth, requireRole, requirePlatformAdmin } from '../middleware/auth.js';
 import { getDefaultOrganization, clearCachedOrganization } from '../services/organizationService.js';
 import { logAudit } from '../services/auditLogger.js';
 import { runInTransaction } from '../utils/withTransaction.js';
@@ -141,45 +143,58 @@ router.put('/current', requireAuth, requireRole('OrganizationOwner', 'admin'), a
 // DELETE /api/organizations/:id - Safe cascading deletion inside a MongoDB ACID transaction
 router.delete('/:id', requireAuth, async (req, res, next) => {
   try {
-    const targetId = req.params.id;
-    if (!mongoose.Types.ObjectId.isValid(targetId)) {
+    const userOrgId = req.user.organizationId?._id
+      ? String(req.user.organizationId._id)
+      : String(req.user.organizationId || '');
+    const targetOrgId = String(req.params.id || '');
+
+    if (!mongoose.Types.ObjectId.isValid(targetOrgId)) {
       return res.status(400).json({ message: 'Invalid organization ID.' });
     }
 
-    const isPlatformAdmin = PLATFORM_ADMIN_ROLES.includes(req.user.role);
-    const isSelfOwner =
-      req.user.role === 'OrganizationOwner' &&
-      String(req.user.organizationId) === String(targetId);
+    const role = String(req.user.role || '').replace(/\s+/g, '').toLowerCase();
+    const isPlatformAdmin = role === 'admin' || role === 'superadmin' || role === 'platformadmin';
+    const isOwnerOfThisOrg = role === 'organizationowner' && Boolean(userOrgId) && userOrgId === targetOrgId;
 
-    if (!isPlatformAdmin && !isSelfOwner) {
+    if (!isPlatformAdmin && !isOwnerOfThisOrg) {
       return res.status(403).json({
         message: 'Forbidden: Only Platform Admin or the OrganizationOwner of this organization may delete it.',
       });
     }
 
-    const org = await Organization.findById(targetId);
+    const org = await Organization.findById(targetOrgId);
     if (!org) {
       return res.status(404).json({ message: 'Organization not found.' });
     }
 
-    // Protect the platform owner's account/organization from accidental deletion
+    // Protect the platform owner's SuperAdmin host organization from accidental deletion
+    const platformAdminEmail = (process.env.PLATFORM_ADMIN_EMAIL || '').trim().toLowerCase();
+    const hostOrFilter = [{ role: 'SuperAdmin' }];
+    if (platformAdminEmail) {
+      hostOrFilter.push({ email: platformAdminEmail });
+    }
     const containsPlatformAdmin = await User.exists({
       organizationId: org._id,
-      role: { $in: PLATFORM_ADMIN_ROLES },
+      $or: hostOrFilter,
     });
     if (containsPlatformAdmin) {
       return res.status(403).json({
-        message: 'Forbidden: Cannot delete an organization that hosts a Platform Admin account.',
+        message: 'Forbidden: Cannot delete an organization that hosts a Platform SuperAdmin account.',
       });
     }
 
     const orgFilter = { organizationId: org._id };
     const orgIdObj = org._id;
 
+    // Collect conversation IDs to also clean up linked Message records
+    const convIds = await Conversation.find(orgFilter).distinct('_id');
+
     await runInTransaction(async (session) => {
       const opts = session ? { session } : {};
 
       await Promise.all([
+        convIds.length > 0 ? Message.deleteMany({ conversationId: { $in: convIds } }, opts) : Promise.resolve(),
+        Conversation.deleteMany(orgFilter, opts),
         User.deleteMany(orgFilter, opts),
         Subscription.deleteMany(orgFilter, opts),
         SubscriptionPayment.deleteMany(orgFilter, opts),
@@ -213,7 +228,7 @@ router.delete('/:id', requireAuth, async (req, res, next) => {
 
     clearCachedOrganization();
 
-    if (isSelfOwner) {
+    if (isOwnerOfThisOrg) {
       res.clearCookie('token', {
         httpOnly: true,
         secure: process.env.NODE_ENV === 'production',
@@ -225,7 +240,7 @@ router.delete('/:id', requireAuth, async (req, res, next) => {
       ok: true,
       deletedOrganizationId: String(orgIdObj),
       deletedOrganizationName: org.name,
-      loggedOut: isSelfOwner,
+      loggedOut: isOwnerOfThisOrg,
       message: `Organization "${org.name}" and all associated records were permanently deleted.`,
     });
   } catch (e) {
