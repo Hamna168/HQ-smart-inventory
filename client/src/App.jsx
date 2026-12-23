@@ -19,6 +19,7 @@ const SalesOrders = lazy(() => import('./pages/SalesOrders'));
 const InventoryLedger = lazy(() => import('./pages/InventoryLedger'));
 const Subscription = lazy(() => import('./pages/Subscription'));
 const Settings = lazy(() => import('./pages/Settings'));
+const BatchToProfit = lazy(() => import('./pages/BatchToProfit'));
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -126,6 +127,7 @@ export default function App() {
     suppliers: 'Suppliers & Vendors',
     'warehouse-ledger': 'Inventory Ledger & Audit',
     analytics: 'Reorder Intelligence',
+    'batch-to-profit': 'Batch-to-Profit Intelligence',
     warehouses: 'Warehouses',
     users: 'Team & RBAC',
     audit: 'Audit Trail',
@@ -200,6 +202,11 @@ export default function App() {
           {(isAdminOrManager || isAccountant) && (
             <button className={activeTab === 'accounting' ? 'nav-item active' : 'nav-item'} onClick={() => selectTab('accounting')}>
               Financial Accounting
+            </button>
+          )}
+          {(isOwnerOrAdmin || isAccountant) && (
+            <button className={activeTab === 'batch-to-profit' ? 'nav-item active' : 'nav-item'} onClick={() => selectTab('batch-to-profit')}>
+              Batch-to-Profit
             </button>
           )}
           <button className={activeTab === 'analytics' ? 'nav-item active' : 'nav-item'} onClick={() => selectTab('analytics')}>
@@ -286,6 +293,7 @@ export default function App() {
             {activeTab === 'subscription' && <Subscription onStatusUpdate={setSubscription} />}
             {activeTab === 'sales-orders' && <SalesOrders />}
             {activeTab === 'accounting' && <Accounting />}
+            {activeTab === 'batch-to-profit' && (isOwnerOrAdmin || isAccountant) && <BatchToProfit />}
             {activeTab === 'inventory' && <Products />}
             {activeTab === 'customers' && <Customers />}
             {activeTab === 'procurement' && <PurchaseOrders />}

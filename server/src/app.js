@@ -26,6 +26,7 @@ import rmaRoutes from './routes/rma.js';
 import inventoryRoutes from './routes/inventory.js';
 import accountingRoutes from './routes/accounting.js';
 import subscriptionRoutes from './routes/subscription.js';
+import intelligenceRoutes from './routes/intelligence.js';
 import { requireAuth } from './middleware/auth.js';
 import { requireSubscription } from './middleware/checkSubscription.js';
 import { sanitizeInput } from './middleware/sanitize.js';
@@ -129,6 +130,7 @@ app.use('/api/payments', requireAuth, requireSubscription, paymentRoutes);
 app.use('/api/rma', requireAuth, requireSubscription, rmaRoutes);
 app.use('/api/inventory', requireAuth, requireSubscription, inventoryRoutes);
 app.use('/api/accounting', requireAuth, requireSubscription, accountingRoutes);
+app.use('/api/intelligence', requireAuth, requireSubscription, intelligenceRoutes);
 
 // Serve client static assets in production
 if (process.env.NODE_ENV === 'production') {
