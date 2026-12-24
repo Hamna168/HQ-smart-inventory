@@ -240,165 +240,194 @@ router.patch('/:id/send', requireAuth, requireRole('admin', 'manager'), async (r
 // POST /api/purchase-orders/:id/grn - Execute Goods Received Note (Strictly tenant-bounded)
 router.post('/:id/grn', requireAuth, requireRole('admin', 'manager'), async (req, res, next) => {
   const session = await mongoose.startSession();
+  let committed = false;
 
   try {
     session.startTransaction();
 
     const orgId = req.user.organizationId || (await getDefaultOrganization())._id;
+    const performedBy = req.user.id || req.user._id;
     const po = await PurchaseOrder.findOne({ _id: req.params.id, organizationId: orgId }).session(session);
-    if (!po) throw new Error('Purchase Order not found');
+    if (!po) {
+      const err = new Error('Purchase Order not found');
+      err.status = 404;
+      throw err;
+    }
     if (!['APPROVED', 'SENT_TO_VENDOR', 'PARTIALLY_RECEIVED'].includes(po.status)) {
-      throw new Error(`Cannot receive goods for PO in status "${po.status}". Must be Approved or Sent to Vendor.`);
+      const err = new Error(`Cannot receive goods for PO in status "${po.status}". Must be Approved, Sent to Vendor, or Partially Received.`);
+      err.status = 400;
+      throw err;
     }
 
     const body = createGrnSchema.parse(req.body);
-    const grnNumber = `GRN-${Date.now().toString().slice(-6)}`;
+    const grnNumber = `GRN-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 90 + 10)}`;
     const warehouseId = po.destinationWarehouseId;
 
     const grnItems = [];
 
     for (const item of body.items) {
-      const goodQty = item.receivedQuantity - item.damagedQuantity;
-      const damagedQty = item.damagedQuantity || 0;
+      const normalizedSku = String(item.variantSku || '').trim().toUpperCase();
+      const batchNum = item.batchNumber ? String(item.batchNumber).trim().toUpperCase() : 'DEFAULT';
+      const receivedQty = Number(item.receivedQuantity) || 0;
+      const damagedQty = Number(item.damagedQuantity) || 0;
+      const goodQty = receivedQty - damagedQty;
+      const unitCost = Number(item.unitCost) || 0;
 
-      if (item.receivedQuantity < 0 || damagedQty < 0 || goodQty < 0) {
-        throw new Error(`Invalid receiving quantities for SKU: ${item.variantSku}`);
+      if (receivedQty < 0 || damagedQty < 0 || goodQty < 0) {
+        const err = new Error(`Invalid receiving quantities for SKU: ${normalizedSku}`);
+        err.status = 400;
+        throw err;
       }
 
+      const expDate = item.expirationDate ? new Date(item.expirationDate) : null;
+
       grnItems.push({
-        variantSku: item.variantSku,
+        variantSku: normalizedSku,
         productName: item.productName,
-        orderedQuantity: item.orderedQuantity,
-        receivedQuantity: item.receivedQuantity,
+        orderedQuantity: Number(item.orderedQuantity) || 0,
+        receivedQuantity: receivedQty,
         damagedQuantity: damagedQty,
-        unitCost: item.unitCost,
-        batchNumber: item.batchNumber || '',
-        expirationDate: item.expirationDate ? new Date(item.expirationDate) : null,
-        lineTotal: item.receivedQuantity * item.unitCost,
+        unitCost,
+        batchNumber: batchNum,
+        expirationDate: expDate,
+        lineTotal: receivedQty * unitCost,
       });
 
       // Find or create product (strictly tenant-bounded)
       let product = await Product.findOne({
         organizationId: orgId,
         $or: [
-          { sku: item.variantSku },
-          { 'variants.sku': item.variantSku },
+          { sku: normalizedSku },
+          { 'variants.sku': normalizedSku },
         ],
       }).session(session);
 
       if (!product) {
-        // Auto-provision product in catalog if not existing
-        product = await Product.create([{
+        const createdProducts = await Product.create([{
           organizationId: orgId,
           productName: item.productName,
           name: item.productName,
           category: 'General',
-          sku: item.variantSku,
-          costPrice: item.unitCost,
-          sellingPrice: Math.round(item.unitCost * 1.3),
+          sku: normalizedSku,
+          costPrice: unitCost,
+          sellingPrice: Math.round(unitCost * 1.3),
           stockQuantity: 0,
           warehouse: warehouseId,
           variants: [{
-            sku: item.variantSku,
+            sku: normalizedSku,
             variantName: item.productName,
-            costPrice: item.unitCost,
-            standardWholesalePrice: Math.round(item.unitCost * 1.3),
+            costPrice: unitCost,
+            standardWholesalePrice: Math.round(unitCost * 1.3),
             baseUnit: 'Piece',
             reorderLevel: 10,
             isActive: true,
           }],
         }], { session });
-        product = product[0];
+        product = createdProducts[0];
       }
 
-      // Update Inventory location & batch segregation record (SRS FR-3.1, strictly tenant-bounded)
-      const batchNum = item.batchNumber ? String(item.batchNumber).trim().toUpperCase() : 'DEFAULT';
-      let invRecord = await Inventory.findOne({
-        organizationId: orgId,
-        warehouseId,
-        variantSku: item.variantSku,
-        batchNumber: batchNum,
-      }).session(session);
-
-      if (!invRecord) {
-        invRecord = new Inventory({
+      // Atomic upsert on Inventory to prevent duplicate key (E11000) errors
+      const invUpdate = {
+        $inc: {
+          onHandQuantity: goodQty,
+          quarantinedQuantity: damagedQty,
+        },
+        $setOnInsert: {
           organizationId: orgId,
           warehouseId,
           productId: product._id,
-          variantSku: item.variantSku,
+          variantSku: normalizedSku,
           batchNumber: batchNum,
-          expirationDate: item.expirationDate ? new Date(item.expirationDate) : null,
-          onHandQuantity: 0,
           reservedQuantity: 0,
-          availableQuantity: 0,
-          quarantinedQuantity: 0,
-        });
+        },
+      };
+      if (expDate) {
+        invUpdate.$set = { expirationDate: expDate };
       }
 
-      const prevOnHand = invRecord.onHandQuantity;
-      invRecord.onHandQuantity += goodQty;
-      invRecord.quarantinedQuantity += damagedQty; // FR-3.5: Damaged routed to quarantine
-      invRecord.availableQuantity = Math.max(0, invRecord.onHandQuantity - invRecord.reservedQuantity);
-      if (item.expirationDate) invRecord.expirationDate = new Date(item.expirationDate);
-      await invRecord.save({ session });
+      const invRecord = await Inventory.findOneAndUpdate(
+        {
+          organizationId: orgId,
+          warehouseId,
+          variantSku: normalizedSku,
+          batchNumber: batchNum,
+        },
+        invUpdate,
+        {
+          upsert: true,
+          new: true,
+          setDefaultsOnInsert: true,
+          session,
+        }
+      );
+
+      // Recompute availableQuantity explicitly (findOneAndUpdate bypasses pre('save') hooks)
+      const computedAvailable = Math.max(0, (invRecord.onHandQuantity || 0) - (invRecord.reservedQuantity || 0));
+      if (invRecord.availableQuantity !== computedAvailable) {
+        invRecord.availableQuantity = computedAvailable;
+        await invRecord.save({ session });
+      }
 
       // Update Product flat stockQuantity for backwards compatibility
-      const prevProdQty = product.stockQuantity;
-      product.stockQuantity += goodQty;
+      const prevProdQty = product.stockQuantity || 0;
+      product.stockQuantity = prevProdQty + goodQty;
       await product.save({ session });
 
-      // Write immutable entry to InventoryLedger (FR-3.3)
+      // Write immutable entry to InventoryLedger
       if (goodQty > 0) {
         await InventoryLedger.create([{
           organizationId: orgId,
           warehouseId,
-          variantSku: item.variantSku,
+          variantSku: normalizedSku,
           batchNumber: batchNum,
-          expirationDate: item.expirationDate ? new Date(item.expirationDate) : null,
+          expirationDate: expDate,
           transactionType: 'PURCHASE_RECEIPT',
           quantityChange: goodQty,
           resultingOnHand: invRecord.onHandQuantity,
-          unitCost: item.unitCost,
+          unitCost,
           referenceDocumentType: 'GRN',
-          performedBy: req.user.id,
+          performedBy,
           notes: `Goods Received ${grnNumber} against ${po.poNumber} (Batch: ${batchNum})`,
         }], { session });
 
         await StockMovement.create([{
+          organizationId: orgId,
           product: product._id,
           warehouseId,
-          variantSku: item.variantSku,
+          variantSku: normalizedSku,
           type: 'IN',
           quantity: goodQty,
           previousQuantity: prevProdQty,
           newQuantity: product.stockQuantity,
-          unitCost: item.unitCost,
+          unitCost,
           referenceDocumentType: 'GRN',
           reason: `GRN ${grnNumber} - PO ${po.poNumber}`,
-          performedBy: req.user.id,
+          performedBy,
         }], { session });
       }
 
-      // If damaged goods, log quarantine lock in ledger (FR-3.5)
+      // If damaged goods, log quarantine lock in ledger
       if (damagedQty > 0) {
         await InventoryLedger.create([{
           organizationId: orgId,
           warehouseId,
-          variantSku: item.variantSku,
+          variantSku: normalizedSku,
+          batchNumber: batchNum,
+          expirationDate: expDate,
           transactionType: 'QUARANTINE_LOCK',
           quantityChange: damagedQty,
           resultingOnHand: invRecord.quarantinedQuantity,
-          unitCost: item.unitCost,
+          unitCost,
           referenceDocumentType: 'GRN',
-          performedBy: req.user.id,
+          performedBy,
           notes: `Damaged stock quarantined on GRN ${grnNumber}. Vendor credit claim logged.`,
         }], { session });
       }
 
       // Update PO items received quantities
-      const poItem = po.items.find(i => i.variantSku === item.variantSku);
+      const poItem = po.items.find(i => String(i.variantSku || '').trim().toUpperCase() === normalizedSku);
       if (poItem) {
-        poItem.receivedQuantity = (poItem.receivedQuantity || 0) + item.receivedQuantity;
+        poItem.receivedQuantity = (poItem.receivedQuantity || 0) + receivedQty;
       }
     }
 
@@ -418,7 +447,7 @@ router.post('/:id/grn', requireAuth, requireRole('admin', 'manager'), async (req
       status: 'COMPLETED',
       vendorCreditClaim: body.vendorCreditClaim || { claimed: false, amount: 0, reason: '' },
       notes: body.notes,
-      receivedBy: req.user.id,
+      receivedBy: performedBy,
       receivedAt: new Date(),
     }], { session });
 
@@ -429,51 +458,55 @@ router.post('/:id/grn', requireAuth, requireRole('admin', 'manager'), async (req
 
     // 1. Update Supplier Payable Account (strictly tenant-bounded)
     const supplier = await Supplier.findOne({ _id: po.supplierId, organizationId: orgId }).session(session);
-    if (supplier) {
+    if (supplier && grossBillValue > 0) {
       supplier.totalBilled = (supplier.totalBilled || 0) + grossBillValue;
       supplier.payableBalance = (supplier.payableBalance || 0) + grossBillValue;
       await supplier.save({ session });
     }
 
-    // 2. Post Double-Entry General Journal Entry
-    const journalLines = [
-      {
-        accountCode: '1300', // Inventory Asset (Finished Goods)
-        debit: totalGoodValue,
-        credit: 0,
-        memo: `Inventory intake (${grnNumber}) against PO ${po.poNumber}`,
-      },
-    ];
+    // 2. Post Double-Entry General Journal Entry (only when monetary value > 0)
+    if (grossBillValue > 0) {
+      const journalLines = [];
+      if (totalGoodValue > 0) {
+        journalLines.push({
+          accountCode: '1300', // Inventory Asset (Finished Goods)
+          debit: totalGoodValue,
+          credit: 0,
+          memo: `Inventory intake (${grnNumber}) against PO ${po.poNumber}`,
+        });
+      }
 
-    if (totalDamagedValue > 0) {
+      if (totalDamagedValue > 0) {
+        journalLines.push({
+          accountCode: '1350', // Quarantined Goods & Vendor Claims in Transit
+          debit: totalDamagedValue,
+          credit: 0,
+          memo: `Damaged stock quarantined (${grnNumber}) pending vendor return`,
+        });
+      }
+
       journalLines.push({
-        accountCode: '1350', // Quarantined Goods & Vendor Claims in Transit
-        debit: totalDamagedValue,
-        credit: 0,
-        memo: `Damaged stock quarantined (${grnNumber}) pending vendor return`,
+        accountCode: '2010', // Accounts Payable (Suppliers)
+        debit: 0,
+        credit: grossBillValue,
+        memo: `Supplier payable bill for ${supplier?.companyName || 'Supplier'} (${grnNumber})`,
+      });
+
+      await postJournalEntry({
+        organizationId: orgId,
+        referenceType: 'GRN',
+        referenceId: createdGrn._id,
+        referenceNumber: grnNumber,
+        description: `Procurement Goods Receipt ${grnNumber} from ${supplier?.companyName || 'Supplier'} (PO: ${po.poNumber})`,
+        lines: journalLines,
+        createdBy: performedBy,
+        session,
       });
     }
 
-    journalLines.push({
-      accountCode: '2010', // Accounts Payable (Suppliers)
-      debit: 0,
-      credit: grossBillValue,
-      memo: `Supplier payable bill for ${supplier?.companyName || 'Supplier'} (${grnNumber})`,
-    });
-
-    await postJournalEntry({
-      organizationId: orgId,
-      referenceType: 'GRN',
-      referenceId: createdGrn._id,
-      referenceNumber: grnNumber,
-      description: `Procurement Goods Receipt ${grnNumber} from ${supplier?.companyName || 'Supplier'} (PO: ${po.poNumber})`,
-      lines: journalLines,
-      createdBy: req.user.id,
-      session,
-    });
-
     await session.commitTransaction();
-    session.endSession();
+    committed = true;
+    await session.endSession();
 
     await logAudit({
       req,
@@ -492,8 +525,11 @@ router.post('/:id/grn', requireAuth, requireRole('admin', 'manager'), async (req
 
     res.status(201).json({ grn: populatedGrn, po, supplierBill: { grossBillValue, totalGoodValue, totalDamagedValue } });
   } catch (e) {
-    await session.abortTransaction();
-    session.endSession();
+    console.error('[GRN Error]', e);
+    if (!committed) {
+      await session.abortTransaction().catch(() => {});
+      await session.endSession().catch(() => {});
+    }
     next(e);
   }
 });
