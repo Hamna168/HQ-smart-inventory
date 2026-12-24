@@ -152,9 +152,18 @@ router.delete('/:id', requireAuth, async (req, res, next) => {
       return res.status(400).json({ message: 'Invalid organization ID.' });
     }
 
-    const role = String(req.user.role || '').replace(/\s+/g, '').toLowerCase();
-    const isPlatformAdmin = role === 'admin' || role === 'superadmin' || role === 'platformadmin';
+    const role = String(req.user.role || '').replace(/[\s_-]+/g, '').toLowerCase();
+    const isPlatformAdmin = ['admin', 'superadmin', 'platformadmin'].includes(role);
     const isOwnerOfThisOrg = role === 'organizationowner' && Boolean(userOrgId) && userOrgId === targetOrgId;
+
+    console.log('[Delete Org Auth Check]', {
+      userRoleRaw: req.user.role,
+      roleNormalized: role,
+      userOrgId,
+      targetOrgId,
+      isPlatformAdmin,
+      isOwnerOfThisOrg,
+    });
 
     if (!isPlatformAdmin && !isOwnerOfThisOrg) {
       return res.status(403).json({

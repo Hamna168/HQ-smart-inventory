@@ -18,8 +18,10 @@ export default function Settings({ currentUser, onOrgDeleted }) {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
 
-  // Platform admin org directory
+  // Platform admin org directory & pending EasyPaisa approvals
   const [allOrgs, setAllOrgs] = useState([]);
+  const [pendingPayments, setPendingPayments] = useState([]);
+  const [decidingPaymentId, setDecidingPaymentId] = useState(null);
 
   // Delete confirmation modal
   const [deleteTarget, setDeleteTarget] = useState(null);
@@ -43,8 +45,26 @@ export default function Settings({ currentUser, onOrgDeleted }) {
       api.get('/organizations')
         .then(({ data }) => setAllOrgs(Array.isArray(data) ? data : []))
         .catch(() => {});
+      api.get('/subscription/admin/pending')
+        .then(({ data }) => setPendingPayments(Array.isArray(data) ? data : []))
+        .catch(() => {});
     }
   }, [isPlatformAdmin]);
+
+  async function handlePaymentDecision(paymentId, decision) {
+    setDecidingPaymentId(paymentId);
+    setError('');
+    setSuccess('');
+    try {
+      const { data } = await api.post(`/subscription/admin/payments/${paymentId}/decision`, { decision });
+      setPendingPayments(prev => prev.filter(p => String(p._id) !== String(paymentId)));
+      setSuccess(data.message || `Payment ${decision.toLowerCase()}d.`);
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to update payment status.');
+    } finally {
+      setDecidingPaymentId(null);
+    }
+  }
 
   async function handleSave(e) {
     e.preventDefault();
@@ -156,6 +176,61 @@ export default function Settings({ currentUser, onOrgDeleted }) {
           </div>
         </form>
       </div>
+
+      {/* Platform Admin Pending EasyPaisa Approvals */}
+      {isPlatformAdmin && (
+        <div style={styles.card}>
+          <h3 style={styles.cardTitle}>Pending EasyPaisa Approvals ({pendingPayments.length})</h3>
+          <p style={styles.cardSub}>
+            Approve verified EasyPaisa TIDs with one click to immediately activate the tenant&apos;s subscription (+30 days).
+          </p>
+          <div style={{ overflowX: 'auto', marginTop: '14px' }}>
+            {pendingPayments.length === 0 ? (
+              <div style={{ fontSize: '0.86rem', color: '#64748b' }}>No pending EasyPaisa payments right now.</div>
+            ) : (
+              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.86rem' }}>
+                <thead>
+                  <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#64748b' }}>
+                    <th style={styles.th}>Organization</th>
+                    <th style={styles.th}>TID / Tracker</th>
+                    <th style={styles.th}>Plan</th>
+                    <th style={styles.th}>Amount</th>
+                    <th style={{ ...styles.th, textAlign: 'right' }}>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pendingPayments.map(p => (
+                    <tr key={p._id} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                      <td style={{ ...styles.td, fontWeight: 600 }}>{p.organizationId?.name || 'Organization'}</td>
+                      <td style={styles.td}><code>{p.transactionReference || p.trackerToken}</code></td>
+                      <td style={styles.td}>{p.planTier}</td>
+                      <td style={styles.td}>PKR {Number(p.amount || 0).toLocaleString()}</td>
+                      <td style={{ ...styles.td, textAlign: 'right', display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                        <button
+                          type="button"
+                          disabled={decidingPaymentId === p._id}
+                          onClick={() => handlePaymentDecision(p._id, 'APPROVE')}
+                          style={{ padding: '6px 12px', background: '#16a34a', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 700, fontSize: '0.78rem', cursor: 'pointer' }}
+                        >
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          disabled={decidingPaymentId === p._id}
+                          onClick={() => handlePaymentDecision(p._id, 'REJECT')}
+                          style={styles.dangerOutlineBtn}
+                        >
+                          Reject
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Platform Admin Directory */}
       {isPlatformAdmin && (

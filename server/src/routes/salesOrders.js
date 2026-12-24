@@ -369,122 +369,163 @@ router.patch('/:id/dispatch', requireAuth, requireRole('admin', 'manager'), asyn
   while (attempt < maxRetries) {
     attempt++;
     const session = await mongoose.startSession();
+    let committed = false;
 
     try {
       session.startTransaction();
 
       const orgId = req.user.organizationId || (await getDefaultOrganization())._id;
+      const performedBy = req.user.id || req.user._id;
       const order = await SalesOrder.findOne({ _id: req.params.id, organizationId: orgId }).session(session);
-      if (!order) throw new Error('Sales order not found');
+      if (!order) {
+        const err = new Error('Sales order not found');
+        err.status = 404;
+        throw err;
+      }
       if (!['CONFIRMED', 'ALLOCATED'].includes(order.status)) {
-        throw new Error(`Only CONFIRMED or ALLOCATED orders can be dispatched (current: ${order.status})`);
+        const err = new Error(`Only CONFIRMED or ALLOCATED orders can be dispatched (current: ${order.status})`);
+        err.status = 400;
+        throw err;
       }
 
       const customer = await Customer.findOne({
         _id: order.customerId,
         $or: [{ organizationId: orgId }, { organization: orgId }],
       }).session(session);
-      if (!customer) throw new Error('Customer not found');
+      if (!customer) {
+        const err = new Error('Customer not found');
+        err.status = 404;
+        throw err;
+      }
 
-      // FR-1.3 & FR-5.2: Credit hold & overdue invoice lock check
+      // Credit hold & overdue invoice lock check
       await evaluateCustomerOverdueCreditHolds(orgId, { customerId: customer._id, session });
       const currentCustomer = (await Customer.findById(customer._id).session(session)) || customer;
       if (order.paymentMethod === 'credit' && currentCustomer.isOnCreditHold) {
-        throw new Error(`Dispatch blocked: Customer "${currentCustomer.companyName || currentCustomer.name}" is on credit hold (${currentCustomer.creditHoldReason || 'Account frozen'}).`);
+        const err = new Error(`Dispatch blocked: Customer "${currentCustomer.companyName || currentCustomer.name}" is on credit hold (${currentCustomer.creditHoldReason || 'Account frozen'}).`);
+        err.status = 403;
+        throw err;
       }
 
       const wasAllocated = order.status === 'ALLOCATED';
       let totalCogs = 0;
 
       for (const item of order.items) {
+        const normalizedSku = String(item.variantSku || '').trim().toUpperCase();
+        const itemQty = Number(item.quantity) || 0;
+        if (itemQty <= 0) {
+          const err = new Error(`Invalid dispatch quantity for SKU ${normalizedSku}`);
+          err.status = 400;
+          throw err;
+        }
+
         const product = await Product.findOne({
           organizationId: orgId,
-          $or: [{ sku: item.variantSku }, { 'variants.sku': item.variantSku }],
+          $or: [{ sku: normalizedSku }, { 'variants.sku': normalizedSku }],
         }).session(session);
 
-        if (!product) throw new Error(`Product SKU ${item.variantSku} not found`);
-
-        // Resolve exact historical FIFO lot acquisition cost (FR-3.1, FR-5.4, strictly tenant-scoped)
-        const fallbackCost = product.variants?.find(v => v.sku === item.variantSku)?.costPrice || product.costPrice || 0;
-        const fifoResult = await calculateFifoCogs({
-          organizationId: orgId,
-          warehouseId: order.warehouseId,
-          variantSku: item.variantSku,
-          quantityToDispatch: item.quantity,
-          fallbackCost,
-          session,
-        });
-
-        const unitCost = fifoResult.unitCost;
-        item.unitCost = unitCost;
-        totalCogs += fifoResult.totalCogs;
+        if (!product) {
+          const err = new Error(`Product SKU ${normalizedSku} not found`);
+          err.status = 404;
+          throw err;
+        }
 
         // Verify total warehouse stock across all batches
         const totalInvRecords = await Inventory.find({
           organizationId: orgId,
           warehouseId: order.warehouseId,
-          variantSku: item.variantSku,
+          variantSku: normalizedSku,
         }).session(session);
 
-        const totalOnHand = totalInvRecords.reduce((s, r) => s + (r.onHandQuantity || 0), 0);
-        if (totalOnHand < item.quantity) {
-          throw new Error(`Insufficient stock for ${item.variantSku}. Total available in warehouse: ${totalOnHand}, Required: ${item.quantity}`);
+        const totalOnHand = totalInvRecords.reduce((s, r) => s + (Number(r.onHandQuantity) || 0), 0);
+        if (totalOnHand < itemQty) {
+          const err = new Error(`Insufficient stock for ${normalizedSku}. Available in warehouse: ${totalOnHand}, Required: ${itemQty}`);
+          err.status = 400;
+          throw err;
         }
 
-        // Deduct from each batch-specific Inventory record in FIFO order
-        for (const layer of fifoResult.layers) {
-          const batchNum = layer.batchNumber || 'DEFAULT';
+        // Safe fallback cost: variant costPrice -> product costPrice -> item.unitCost -> 0
+        const variantObj = product.variants?.find(v => String(v.sku || '').toUpperCase() === normalizedSku);
+        const rawFallback = Number(variantObj?.costPrice ?? product.costPrice ?? item.unitCost ?? 0);
+        const fallbackCost = Number.isFinite(rawFallback) && rawFallback >= 0 ? rawFallback : 0;
+
+        // Resolve exact historical FIFO lot acquisition cost (strictly tenant-scoped)
+        const fifoResult = await calculateFifoCogs({
+          organizationId: orgId,
+          warehouseId: order.warehouseId,
+          variantSku: normalizedSku,
+          quantityToDispatch: itemQty,
+          fallbackCost,
+          session,
+        });
+
+        const unitCost = Number.isFinite(Number(fifoResult.unitCost)) ? Number(fifoResult.unitCost) : fallbackCost;
+        item.unitCost = unitCost;
+        totalCogs += Number.isFinite(Number(fifoResult.totalCogs)) ? Number(fifoResult.totalCogs) : unitCost * itemQty;
+
+        // Deduct from each batch-specific Inventory record in FIFO order (auto-handles unallocated orders)
+        const layers = Array.isArray(fifoResult.layers) && fifoResult.layers.length > 0
+          ? fifoResult.layers
+          : [{ batchNumber: 'DEFAULT', quantity: itemQty, unitCost }];
+
+        for (const layer of layers) {
+          const batchNum = layer.batchNumber ? String(layer.batchNumber).trim().toUpperCase() : 'DEFAULT';
+          const layerQty = Number(layer.quantity) || 0;
+          const layerCost = Number.isFinite(Number(layer.unitCost)) ? Number(layer.unitCost) : fallbackCost;
+          if (layerQty <= 0) continue;
+
           let batchInv = await Inventory.findOne({
             organizationId: orgId,
             warehouseId: order.warehouseId,
-            variantSku: item.variantSku,
+            variantSku: normalizedSku,
             batchNumber: batchNum,
           }).session(session);
 
-          // If specific batch record not found, fall back to default or highest stock batch
-          if (!batchInv) {
-            batchInv = await Inventory.findOne({
+          if (!batchInv || (batchInv.onHandQuantity || 0) < layerQty) {
+            const altInv = await Inventory.findOne({
               organizationId: orgId,
               warehouseId: order.warehouseId,
-              variantSku: item.variantSku,
+              variantSku: normalizedSku,
+              onHandQuantity: { $gt: 0 },
             }).sort({ onHandQuantity: -1 }).session(session);
+            if (altInv) batchInv = altInv;
           }
 
+          let resultingOnHand = Math.max(0, totalOnHand - layerQty);
           if (batchInv) {
-            const deductQty = Math.min(batchInv.onHandQuantity, layer.quantity);
-            batchInv.onHandQuantity = Math.max(0, batchInv.onHandQuantity - deductQty);
-            if (wasAllocated) {
-              batchInv.reservedQuantity = Math.max(0, batchInv.reservedQuantity - deductQty);
+            const deductQty = Math.min(Number(batchInv.onHandQuantity) || 0, layerQty);
+            batchInv.onHandQuantity = Math.max(0, (Number(batchInv.onHandQuantity) || 0) - deductQty);
+            if (wasAllocated && (batchInv.reservedQuantity || 0) > 0) {
+              batchInv.reservedQuantity = Math.max(0, (Number(batchInv.reservedQuantity) || 0) - deductQty);
             }
-            batchInv.availableQuantity = Math.max(0, batchInv.onHandQuantity - batchInv.reservedQuantity);
+            batchInv.availableQuantity = Math.max(0, batchInv.onHandQuantity - (Number(batchInv.reservedQuantity) || 0));
             await batchInv.save({ session });
+            resultingOnHand = batchInv.onHandQuantity;
           }
 
-          // Write immutable transaction to InventoryLedger per FIFO batch layer (strictly tenant-scoped)
+          // Write immutable transaction to InventoryLedger per FIFO batch layer
           await InventoryLedger.create([{
             organizationId: orgId,
             warehouseId: order.warehouseId,
-            variantSku: item.variantSku,
-            batchNumber: batchNum,
+            variantSku: normalizedSku,
+            batchNumber: batchInv?.batchNumber || batchNum,
             transactionType: 'SALES_SHIPMENT',
-            quantityChange: -layer.quantity,
-            resultingOnHand: batchInv ? batchInv.onHandQuantity : Math.max(0, totalOnHand - layer.quantity),
-            unitCost: layer.unitCost,
+            quantityChange: -layerQty,
+            resultingOnHand,
+            unitCost: layerCost,
             referenceDocumentType: 'SO',
             referenceDocumentId: order._id,
-            performedBy: req.user.id,
-            notes: `Dispatched order ${order.orderNumber} to ${customer.companyName || customer.name} (Batch: ${batchNum})`,
+            performedBy,
+            notes: `Dispatched order ${order.orderNumber} to ${customer.companyName || customer.name} (Batch: ${batchInv?.batchNumber || batchNum})`,
           }], { session });
         }
 
-        // Deduct from Product flat stockQuantity
-        const prevStock = product.stockQuantity;
-        if (product.stockQuantity < item.quantity) {
-          throw new Error(`Insufficient stock for ${product.name}. Available: ${product.stockQuantity}`);
-        }
+        // Keep Product flat stockQuantity in sync without blocking valid warehouse inventory dispatches
+        const prevStock = Number(product.stockQuantity) || 0;
+        const nextStock = Math.max(0, prevStock >= itemQty ? prevStock - itemQty : totalOnHand - itemQty);
         await Product.updateOne(
-          { _id: product._id, organizationId: orgId, stockQuantity: { $gte: item.quantity } },
-          { $inc: { stockQuantity: -item.quantity } },
+          { _id: product._id, organizationId: orgId },
+          { $set: { stockQuantity: nextStock } },
           { session }
         );
 
@@ -492,103 +533,109 @@ router.patch('/:id/dispatch', requireAuth, requireRole('admin', 'manager'), asyn
           organizationId: orgId,
           product: product._id,
           warehouseId: order.warehouseId,
-          variantSku: item.variantSku,
+          variantSku: normalizedSku,
           type: 'OUT',
-          quantity: item.quantity,
+          quantity: itemQty,
           previousQuantity: prevStock,
-          newQuantity: prevStock - item.quantity,
+          newQuantity: nextStock,
           unitCost,
           referenceDocumentType: 'SO',
           referenceDocumentId: order._id,
           reason: `Dispatched SO ${order.orderNumber}`,
-          performedBy: req.user.id,
+          performedBy,
         }], { session });
       }
 
-      // Generate Invoice document (FR-5.3)
-      const invoiceNumber = `INV-${Date.now().toString().slice(-6)}`;
+      // Generate Invoice document with collision-resistant number
+      const invoiceNumber = `INV-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 90 + 10)}`;
       const dueDate = new Date();
       dueDate.setDate(dueDate.getDate() + (customer.paymentTermsDays || 30));
 
+      const grandTotal = Number(order.grandTotal) || 0;
       const [invoice] = await Invoice.create([{
         organizationId: order.organizationId,
         invoiceNumber,
         salesOrderId: order._id,
         customerId: customer._id,
         customerName: customer.companyName || customer.name,
-        amountDue: order.grandTotal,
-        amountPaid: order.paymentMethod === 'credit' ? 0 : order.grandTotal,
+        amountDue: grandTotal,
+        amountPaid: order.paymentMethod === 'credit' ? 0 : grandTotal,
         status: order.paymentMethod === 'credit' ? 'UNPAID' : 'PAID',
         dueDate,
-        issuedBy: req.user.id,
+        issuedBy: performedBy,
       }], { session });
 
-      // Update customer balance on credit sale (FR-5.3)
+      // Update customer balance on credit sale
       if (order.paymentMethod === 'credit') {
-        customer.currentBalance = (customer.currentBalance || 0) + order.grandTotal;
+        customer.currentBalance = (Number(customer.currentBalance) || 0) + grandTotal;
 
-        // Automated Credit Guardrail & Credit Hold Automation (FR-5.2)
         if (customer.creditLimit > 0 && customer.currentBalance > customer.creditLimit) {
           customer.isOnCreditHold = true;
-          customer.creditHoldReason = `Auto-hold: Order ${order.orderNumber} pushed balance ($${customer.currentBalance.toFixed(2)}) over limit ($${customer.creditLimit}).`;
+          customer.creditHoldReason = `Auto-hold: Order ${order.orderNumber} pushed balance (Rs. ${customer.currentBalance.toFixed(2)}) over limit (Rs. ${customer.creditLimit}).`;
         }
         await customer.save({ session });
       }
 
-      // Update SalesOrder with COGS and dispatch details (FR-5.4)
-      order.totalCogs = totalCogs;
+      // Update SalesOrder with COGS and dispatch details
+      order.totalCogs = Math.round(totalCogs * 100) / 100;
       order.status = 'DISPATCHED';
       order.invoiceId = invoice._id;
-      order.dispatchedBy = req.user.id;
+      order.dispatchedBy = performedBy;
       order.dispatchedAt = new Date();
       await order.save({ session });
 
-      // Post Double-Entry General Journal Entry for Sales Fulfillment (FR-5.3, FR-5.4)
-      const salesJournalLines = [
-        {
-          accountCode: order.paymentMethod === 'credit' ? '1200' : '1010', // Accounts Receivable or Cash on Hand
-          debit: order.grandTotal,
-          credit: 0,
-          memo: `Sales order ${order.orderNumber} dispatched to ${customer.companyName || customer.name}`,
-        },
-        {
-          accountCode: '4010', // Sales Revenue
-          debit: 0,
-          credit: order.grandTotal,
-          memo: `Revenue from sales order ${order.orderNumber}`,
-        },
-      ];
+      // Post Double-Entry General Journal Entry for Sales Fulfillment (only if monetary value > 0)
+      if (grandTotal > 0 || totalCogs > 0) {
+        const salesJournalLines = [];
+        if (grandTotal > 0) {
+          salesJournalLines.push(
+            {
+              accountCode: order.paymentMethod === 'credit' ? '1200' : '1010',
+              debit: grandTotal,
+              credit: 0,
+              memo: `Sales order ${order.orderNumber} dispatched to ${customer.companyName || customer.name}`,
+            },
+            {
+              accountCode: '4010',
+              debit: 0,
+              credit: grandTotal,
+              memo: `Revenue from sales order ${order.orderNumber}`,
+            }
+          );
+        }
 
-      if (totalCogs > 0) {
-        salesJournalLines.push(
-          {
-            accountCode: '5010', // Cost of Goods Sold (Expense)
-            debit: totalCogs,
-            credit: 0,
-            memo: `COGS recognized for sales order ${order.orderNumber}`,
-          },
-          {
-            accountCode: '1300', // Inventory Asset (reduction)
-            debit: 0,
-            credit: totalCogs,
-            memo: `Inventory stock reduction for sales order ${order.orderNumber}`,
-          }
-        );
+        if (totalCogs > 0) {
+          salesJournalLines.push(
+            {
+              accountCode: '5010',
+              debit: totalCogs,
+              credit: 0,
+              memo: `COGS recognized for sales order ${order.orderNumber}`,
+            },
+            {
+              accountCode: '1300',
+              debit: 0,
+              credit: totalCogs,
+              memo: `Inventory stock reduction for sales order ${order.orderNumber}`,
+            }
+          );
+        }
+
+        await postJournalEntry({
+          organizationId: order.organizationId,
+          referenceType: 'SALES_ORDER',
+          referenceId: order._id,
+          referenceNumber: order.orderNumber,
+          description: `B2B Sales Order ${order.orderNumber} dispatch & invoice ${invoiceNumber} issued to ${customer.companyName || customer.name}`,
+          lines: salesJournalLines,
+          createdBy: performedBy,
+          session,
+        });
       }
 
-      await postJournalEntry({
-        organizationId: order.organizationId,
-        referenceType: 'SALES_ORDER',
-        referenceId: order._id,
-        referenceNumber: order.orderNumber,
-        description: `B2B Sales Order ${order.orderNumber} dispatch & invoice ${invoiceNumber} issued to ${customer.companyName || customer.name}`,
-        lines: salesJournalLines,
-        createdBy: req.user.id,
-        session,
-      });
-
       await session.commitTransaction();
-      session.endSession();
+      committed = true;
+      await session.endSession();
 
       await logAudit({
         req,
@@ -596,7 +643,7 @@ router.patch('/:id/dispatch', requireAuth, requireRole('admin', 'manager'), asyn
         action: 'SO_DISPATCHED',
         entityType: 'SalesOrder',
         entityId: order._id,
-        summary: `Sales Order ${order.orderNumber} dispatched. Invoice ${invoiceNumber} issued ($${order.grandTotal.toFixed(2)}, COGS: $${totalCogs.toFixed(2)})`,
+        summary: `Sales Order ${order.orderNumber} dispatched. Invoice ${invoiceNumber} issued (Rs. ${grandTotal.toFixed(2)}, COGS: Rs. ${order.totalCogs.toFixed(2)})`,
       });
 
       const populatedOrder = await SalesOrder.findById(order._id)
@@ -606,8 +653,11 @@ router.patch('/:id/dispatch', requireAuth, requireRole('admin', 'manager'), asyn
 
       return res.json({ order: populatedOrder, invoice });
     } catch (e) {
-      await session.abortTransaction();
-      session.endSession();
+      console.error('[Dispatch Error]', e);
+      if (!committed) {
+        await session.abortTransaction().catch(() => {});
+        await session.endSession().catch(() => {});
+      }
       if (e.message?.includes('Write conflict') && attempt < maxRetries) {
         await new Promise(r => setTimeout(r, 50 * attempt));
         continue;

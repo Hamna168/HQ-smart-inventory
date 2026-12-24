@@ -14,7 +14,7 @@ import stockRoutes from './routes/stock.js';
 import userRoutes from './routes/users.js';
 import salesRoutes from './routes/sales.js';
 import warehouseRoutes from './routes/warehouses.js';
-import analyticsRoutes from './routes/analytics.js';
+import analyticsRoutes, { createReorderPoHandler } from './routes/analytics.js';
 import organizationRoutes from './routes/organizations.js';
 import customerRoutes from './routes/customers.js';
 import auditLogRoutes from './routes/auditLogs.js';
@@ -114,6 +114,8 @@ app.get('/api/health', (req, res) => {
 // Authentication, Organization profile & SaaS Subscription Billing (Always accessible)
 app.use('/api/auth', authRoutes);
 app.use('/api/subscription', subscriptionRoutes);
+app.use('/api/subscriptions', subscriptionRoutes);
+app.post('/api/reorder/create-po', requireAuth, requireSubscription, requireRole('OrganizationOwner', 'WarehouseManager', 'admin', 'manager'), createReorderPoHandler);
 app.use('/api/organizations', organizationRoutes);
 app.use('/api/marketplace', marketplaceRoutes);
 app.get('/api/organization/marketplace-profile', requireAuth, requireRole('OrganizationOwner', 'admin'), getMarketplaceProfileHandler);

@@ -30,6 +30,7 @@ export function BrandLogo({
   subtitle = '',
   theme = 'dark', // 'dark' (light text) | 'light' (dark text)
   truncate = false,
+  wrap = false,
   onClick,
 }) {
   const titleColor = theme === 'dark' ? '#FFFFFF' : '#0F172A';
@@ -53,24 +54,25 @@ export function BrandLogo({
         textAlign: 'left',
         minWidth: 0,
         maxWidth: '100%',
-        width: truncate ? '100%' : 'auto',
+        width: (truncate || wrap) ? '100%' : 'auto',
         overflow: 'hidden',
       }}
     >
       <BrandMark size={size} title={wordmark} />
-      <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', minWidth: 0, flex: truncate ? 1 : 'initial', overflow: 'hidden' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'nowrap', minWidth: 0 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', minWidth: 0, flex: (truncate || wrap) ? 1 : 'initial', overflow: 'hidden' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: wrap ? 'wrap' : 'nowrap', minWidth: 0 }}>
           <strong
             title={wordmark}
             style={{
-              fontSize: truncate ? '0.95rem' : '1.05rem',
+              fontSize: (truncate || wrap) ? '0.94rem' : '1.05rem',
               fontWeight: 700,
               color: titleColor,
               letterSpacing: '-0.02em',
-              whiteSpace: 'nowrap',
-              lineHeight: 1.2,
+              whiteSpace: wrap ? 'normal' : 'nowrap',
+              wordBreak: wrap ? 'break-word' : 'normal',
+              lineHeight: wrap ? 1.25 : 1.2,
               overflow: 'hidden',
-              textOverflow: 'ellipsis',
+              textOverflow: wrap ? 'clip' : 'ellipsis',
               display: 'block',
               minWidth: 0,
             }}

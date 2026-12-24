@@ -19,6 +19,7 @@ export default function Subscription({ onStatusUpdate }) {
   const [easypaisaSender, setEasypaisaSender] = useState('');
   const [easypaisaLoading, setEasypaisaLoading] = useState(false);
   const [pendingPayment, setPendingPayment] = useState(null);
+  const [checkingStatus, setCheckingStatus] = useState(false);
   const [copiedNumber, setCopiedNumber] = useState(false);
   const pollTimerRef = useRef(null);
 
@@ -129,19 +130,40 @@ export default function Subscription({ onStatusUpdate }) {
   }
 
   async function handleCheckNow() {
+    const tid = pendingPayment?.transactionReference || pendingPayment?.trackerToken;
     setError('');
+    setSuccess('');
+    setCheckingStatus(true);
     try {
-      const { data } = await api.post('/subscription/easypaisa-check');
-      if (data.verified) {
+      const endpoint = tid
+        ? `/subscriptions/payment-status/${encodeURIComponent(tid)}`
+        : '/subscription/easypaisa-check';
+      const { data } = tid
+        ? await api.get(endpoint)
+        : await api.post(endpoint);
+
+      const isApproved =
+        data.status === 'APPROVED' ||
+        data.verified === true ||
+        data.subscriptionStatus === 'ACTIVE';
+
+      if (isApproved) {
         if (pollTimerRef.current) clearInterval(pollTimerRef.current);
         setPendingPayment(null);
-        setSuccess('Easypaisa payment automatically verified! Access is now active.');
+        setSuccess(`APPROVED / ACTIVE: EasyPaisa payment ${tid || ''} verified! Your ${data.planTier || 'Starter'} plan is now active.`);
+        await fetchSubscriptionData();
+      } else if (data.status === 'REJECTED') {
+        if (pollTimerRef.current) clearInterval(pollTimerRef.current);
+        setPendingPayment(null);
+        setError(`REJECTED: ${data.failureReason || 'Payment could not be verified. Please double-check your TID and resubmit.'}`);
         await fetchSubscriptionData();
       } else {
-        setSuccess('Waiting for Easypaisa confirmation. Automatic verification checks every few seconds.');
+        setSuccess(`Status: PENDING — TID ${tid || ''} is awaiting verification or Platform Admin approval.`);
       }
     } catch (err) {
       setError(err.response?.data?.message || 'Verification check failed');
+    } finally {
+      setCheckingStatus(false);
     }
   }
 
@@ -545,9 +567,10 @@ export default function Subscription({ onStatusUpdate }) {
                 <button
                   type="button"
                   onClick={handleCheckNow}
-                  style={{ padding: '0.45rem 0.85rem', backgroundColor: '#0f172a', color: '#fff', border: 'none', borderRadius: '0.375rem', fontSize: '0.8rem', fontWeight: '600', cursor: 'pointer' }}
+                  disabled={checkingStatus}
+                  style={{ padding: '0.45rem 0.85rem', backgroundColor: '#0f172a', color: '#fff', border: 'none', borderRadius: '0.375rem', fontSize: '0.8rem', fontWeight: '600', cursor: checkingStatus ? 'wait' : 'pointer', opacity: checkingStatus ? 0.7 : 1 }}
                 >
-                  Check Status Now
+                  {checkingStatus ? 'Checking...' : 'Check Status Now'}
                 </button>
                 {isDev && (
                   <button

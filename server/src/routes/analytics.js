@@ -3,10 +3,16 @@ import Product from '../models/Product.js';
 import Inventory from '../models/Inventory.js';
 import SalesOrder from '../models/SalesOrder.js';
 import Sale from '../models/Sale.js';
+import PurchaseOrder from '../models/PurchaseOrder.js';
+import GoodsReceived from '../models/GoodsReceived.js';
+import Supplier from '../models/Supplier.js';
+import Warehouse from '../models/Warehouse.js';
+import { z } from 'zod';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { getDefaultOrganization } from '../services/organizationService.js';
 import { generateDemandForecast, autoDraftPurchaseOrders } from '../services/forecastingService.js';
 import { detectOperationalAnomalies } from '../services/anomalyService.js';
+import { logAudit } from '../services/auditLogger.js';
 
 const router = Router();
 
@@ -102,6 +108,7 @@ router.get('/reorder-insights', requireAuth, async (req, res, next) => {
         avgDailySales: Number(avgDailySales.toFixed(2)),
         daysOfStockLeft: daysOfStockLeft === 999 ? '30+ Days' : `${daysOfStockLeft} Days`,
         recommendedReorderQty,
+        unitCost,
         estimatedReorderCost: Number((recommendedReorderQty * unitCost).toFixed(2)),
         status,
       };
@@ -142,5 +149,152 @@ router.get('/anomalies', requireAuth, async (req, res, next) => {
     res.json(result);
   } catch (e) { next(e); }
 });
+
+// GET /api/analytics/product-vendor/:sku - Auto-detect previous supplier for a SKU
+router.get('/product-vendor/:sku', requireAuth, async (req, res, next) => {
+  try {
+    const orgId = req.user.organizationId || (await getDefaultOrganization())._id;
+    const sku = String(req.params.sku || '').trim().toUpperCase();
+
+    let vendor = null;
+    let unitCost = null;
+
+    // 1. Check most recent GRN for this SKU
+    const lastGrn = await GoodsReceived.findOne({
+      organizationId: orgId,
+      'items.variantSku': sku,
+    })
+      .populate('supplierId', 'companyName contactName phone email currency')
+      .sort({ receivedAt: -1, createdAt: -1 })
+      .lean();
+
+    if (lastGrn?.supplierId) {
+      vendor = lastGrn.supplierId;
+      const grnItem = (lastGrn.items || []).find(i => String(i.variantSku || '').toUpperCase() === sku);
+      if (grnItem?.unitCost !== undefined) unitCost = grnItem.unitCost;
+    }
+
+    // 2. Fallback to most recent PurchaseOrder for this SKU
+    if (!vendor) {
+      const lastPo = await PurchaseOrder.findOne({
+        organizationId: orgId,
+        'items.variantSku': sku,
+      })
+        .populate('supplierId', 'companyName contactName phone email currency')
+        .sort({ createdAt: -1 })
+        .lean();
+
+      if (lastPo?.supplierId) {
+        vendor = lastPo.supplierId;
+        const poItem = (lastPo.items || []).find(i => String(i.variantSku || '').toUpperCase() === sku);
+        if (poItem?.unitCost !== undefined) unitCost = poItem.unitCost;
+      }
+    }
+
+    res.json({ sku, previousVendor: vendor, lastUnitCost: unitCost });
+  } catch (e) { next(e); }
+});
+
+// Shared handler for POST /api/reorder/create-po and POST /api/analytics/create-po
+export async function createReorderPoHandler(req, res, next) {
+  try {
+    const orgId = req.user.organizationId || (await getDefaultOrganization())._id;
+    const schema = z.object({
+      productId: z.string().optional(),
+      variantSku: z.string().min(1, 'SKU is required'),
+      productName: z.string().min(1, 'Product name is required'),
+      quantity: z.number().int().positive('Order quantity must be at least 1'),
+      unitCost: z.number().min(0).default(0),
+      supplierId: z.string().optional(),
+      warehouseId: z.string().optional(),
+      notes: z.string().optional().default(''),
+    });
+
+    const data = schema.parse(req.body || {});
+    const sku = data.variantSku.trim().toUpperCase();
+
+    // Resolve supplier (explicit or auto-detected)
+    let supplier = null;
+    if (data.supplierId) {
+      supplier = await Supplier.findOne({ _id: data.supplierId, organizationId: orgId });
+    }
+    if (!supplier) {
+      const lastPo = await PurchaseOrder.findOne({
+        organizationId: orgId,
+        'items.variantSku': sku,
+      }).sort({ createdAt: -1 });
+      if (lastPo?.supplierId) {
+        supplier = await Supplier.findOne({ _id: lastPo.supplierId, organizationId: orgId });
+      }
+    }
+    if (!supplier) {
+      supplier = await Supplier.findOne({ organizationId: orgId, isActive: { $ne: false } }).sort({ createdAt: 1 });
+    }
+    if (!supplier) {
+      return res.status(400).json({ message: 'No active supplier found. Please create a supplier first.' });
+    }
+
+    // Resolve warehouse
+    let warehouse = null;
+    if (data.warehouseId) {
+      warehouse = await Warehouse.findOne({ _id: data.warehouseId, organizationId: orgId });
+    }
+    if (!warehouse) {
+      warehouse = await Warehouse.findOne({ organizationId: orgId, isMain: true }) ||
+        await Warehouse.findOne({ organizationId: orgId }).sort({ createdAt: 1 });
+    }
+    if (!warehouse) {
+      return res.status(400).json({ message: 'No warehouse found. Please create a warehouse first.' });
+    }
+
+    const lineTotal = Math.round(data.quantity * data.unitCost * 100) / 100;
+    const poNumber = `PO-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 90 + 10)}`;
+
+    const po = await PurchaseOrder.create({
+      organizationId: orgId,
+      poNumber,
+      supplierId: supplier._id,
+      destinationWarehouseId: warehouse._id,
+      items: [{
+        productId: data.productId || undefined,
+        variantSku: sku,
+        productName: data.productName,
+        orderedQuantity: data.quantity,
+        receivedQuantity: 0,
+        unitCost: data.unitCost,
+        unit: 'Piece',
+        lineTotal,
+      }],
+      subtotal: lineTotal,
+      currency: supplier.currency || 'PKR',
+      notes: data.notes || `Quick reorder placed from Reorder Intelligence for ${sku}.`,
+      status: 'APPROVED',
+      createdBy: req.user.id || req.user._id,
+      approvedBy: req.user.id || req.user._id,
+      approvedAt: new Date(),
+    });
+
+    await logAudit({
+      req,
+      organizationId: orgId,
+      action: 'REORDER_PO_CREATED',
+      entityType: 'PurchaseOrder',
+      entityId: po._id,
+      summary: `Reorder PO ${po.poNumber} created for ${data.quantity} x ${sku} from ${supplier.companyName} (Rs. ${lineTotal.toFixed(2)})`,
+    });
+
+    const populated = await PurchaseOrder.findById(po._id)
+      .populate('supplierId', 'companyName currency')
+      .populate('destinationWarehouseId', 'name code');
+
+    res.status(201).json({
+      ok: true,
+      po: populated,
+      message: `Purchase Order ${po.poNumber} placed with ${supplier.companyName} for ${data.quantity} units.`,
+    });
+  } catch (e) { next(e); }
+}
+
+router.post('/create-po', requireAuth, requireRole('OrganizationOwner', 'WarehouseManager', 'admin', 'manager'), createReorderPoHandler);
 
 export default router;

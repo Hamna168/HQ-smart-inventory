@@ -8,6 +8,7 @@ import './App.css';
 
 const Products = lazy(() => import('./pages/Products'));
 const Users = lazy(() => import('./pages/Users'));
+const Dashboard = lazy(() => import('./pages/Dashboard'));
 const Accounting = lazy(() => import('./pages/Accounting'));
 const Warehouses = lazy(() => import('./pages/Warehouses'));
 const Analytics = lazy(() => import('./pages/Analytics'));
@@ -29,9 +30,27 @@ export default function App() {
   const [organization, setOrganization] = useState(null);
   const [subscription, setSubscription] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState('sales-orders');
+  const [activeTab, setActiveTab] = useState('dashboard');
+  const [dashboardRefreshKey, setDashboardRefreshKey] = useState(0);
+  const [sidebarWidth, setSidebarWidth] = useState(260);
+  const [isResizing, setIsResizing] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const { currencyKey, setCurrencyKey } = useCurrency();
+
+  useEffect(() => {
+    if (!isResizing) return;
+    const handleMouseMove = (e) => {
+      const next = Math.min(440, Math.max(240, e.clientX));
+      setSidebarWidth(next);
+    };
+    const handleMouseUp = () => setIsResizing(false);
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, [isResizing]);
 
   useEffect(() => {
     api.get('/auth/me')
@@ -98,7 +117,7 @@ export default function App() {
         if (!subRes.data.hasActiveAccess) {
           setActiveTab('subscription');
         } else {
-          setActiveTab('sales-orders');
+          setActiveTab('dashboard');
         }
       } catch {
         if (newUser.subscriptionStatus === 'PENDING_PAYMENT' || (newUser.subscription && !newUser.subscription.hasAccess)) {
@@ -123,6 +142,8 @@ export default function App() {
   const isSuspended = subscription && !subscription.hasActiveAccess;
   const inGracePeriod = subscription?.inGracePeriod;
   const inTrial = subscription?.status === 'TRIAL' && subscription?.hasActiveAccess;
+  const isPaidActive = subscription?.status === 'ACTIVE' && subscription?.hasActiveAccess;
+  const activePlanLabel = subscription?.planTier === 'GROWTH' ? 'Growth Plan' : 'Starter Plan';
   const tenantName = organization?.name || user.organizationName || 'My Organization';
 
   // Normalize user roles according to RBAC separation
@@ -133,6 +154,7 @@ export default function App() {
   const isAccountant = role === 'accountant';
 
   const pageLabels = {
+    dashboard: 'Dashboard',
     'sales-orders': 'Sales & B2B Credit',
     accounting: 'Financial Accounting & Ledgers',
     subscription: 'Subscription & Billing Portal',
@@ -161,25 +183,34 @@ export default function App() {
   };
 
   const goHome = () => {
-    selectTab(isSuspended ? 'subscription' : 'sales-orders');
+    if (isSuspended) {
+      selectTab('subscription');
+      return;
+    }
+    setActiveTab('dashboard');
+    setDashboardRefreshKey((k) => k + 1);
+    setMobileNavOpen(false);
   };
 
   return (
     <OrganizationProvider value={{ organization, setOrganization }}>
-    <div className="app-shell">
-      <aside className={`sidebar ${mobileNavOpen ? 'sidebar-open' : ''}`}>
-        <div className="brand">
+    <div className="app-shell" style={{ userSelect: isResizing ? 'none' : 'auto' }}>
+      <aside className={`sidebar ${mobileNavOpen ? 'sidebar-open' : ''}`} style={{ width: `${sidebarWidth}px` }}>
+        <div className="brand" style={{ height: 'auto', minHeight: '72px', padding: '14px 18px' }}>
           <BrandLogo
             size={36}
             wordmark={tenantName}
             subtitle=""
             theme="dark"
-            truncate
+            wrap
             onClick={goHome}
           />
         </div>
 
         <nav className="sidebar-nav" aria-label="Main navigation">
+          <button className={activeTab === 'dashboard' ? 'nav-item active' : 'nav-item'} onClick={goHome}>
+            Dashboard
+          </button>
           <span className="nav-section">Commercial Sales</span>
           {(isAdminOrManager || isSales || isAccountant) && (
             <button className={activeTab === 'sales-orders' ? 'nav-item active' : 'nav-item'} onClick={() => selectTab('sales-orders')}>
@@ -244,11 +275,19 @@ export default function App() {
           {isAdminOrManager && <button className={activeTab === 'audit' ? 'nav-item active' : 'nav-item'} onClick={() => selectTab('audit')}>Audit Trail</button>}
           {isOwnerOrAdmin && <button className={activeTab === 'settings' ? 'nav-item active' : 'nav-item'} onClick={() => selectTab('settings')}>Settings</button>}
         </nav>
+        <div
+          className="sidebar-resize-handle"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize sidebar"
+          title="Drag to resize sidebar"
+          onMouseDown={(e) => { e.preventDefault(); setIsResizing(true); }}
+        />
       </aside>
 
       {mobileNavOpen && <button className="sidebar-backdrop" aria-label="Close navigation" onClick={() => setMobileNavOpen(false)} />}
 
-      <div className="workspace">
+      <div className="workspace" style={{ marginLeft: `${sidebarWidth}px` }}>
         <header className="topbar">
           <div className="topbar-left">
             <button className="menu-button" aria-label="Open navigation" onClick={() => setMobileNavOpen(true)}>☰</button>
@@ -315,8 +354,15 @@ export default function App() {
           </div>
         )}
 
+        {isPaidActive && (
+          <div style={{ backgroundColor: '#047857', color: '#fff', padding: '0.42rem 1rem', textAlign: 'center', fontSize: '0.8rem', fontWeight: '600', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '0.5rem' }}>
+            <span>✓ {activePlanLabel} Active ({subscription?.daysRemaining || 30} days remaining).</span>
+          </div>
+        )}
+
         <main className="main-content">
           <Suspense fallback={<div style={{ padding: '2rem', color: '#64748b' }}>Loading module...</div>}>
+            {activeTab === 'dashboard' && <Dashboard currentUser={user} onNavigate={selectTab} refreshKey={dashboardRefreshKey} />}
             {activeTab === 'subscription' && <Subscription onStatusUpdate={setSubscription} />}
             {activeTab === 'sales-orders' && <SalesOrders />}
             {activeTab === 'accounting' && <Accounting />}
@@ -332,7 +378,7 @@ export default function App() {
             {activeTab === 'procurement' && <PurchaseOrders />}
             {activeTab === 'suppliers' && <Suppliers />}
             {activeTab === 'warehouse-ledger' && <InventoryLedger />}
-            {activeTab === 'analytics' && <Analytics />}
+            {activeTab === 'analytics' && <Analytics onNavigate={selectTab} />}
             {activeTab === 'warehouses' && <Warehouses />}
             {activeTab === 'users' && <Users currentUser={user} />}
             {activeTab === 'audit' && <AuditLogs />}
@@ -343,7 +389,10 @@ export default function App() {
                   setUser(null);
                   setOrganization(null);
                   setSubscription(null);
-                  setActiveTab('sales-orders');
+                  setActiveTab('dashboard');
+                  if (typeof window !== 'undefined') {
+                    window.history.replaceState({}, '', '/login');
+                  }
                 }}
               />
             )}

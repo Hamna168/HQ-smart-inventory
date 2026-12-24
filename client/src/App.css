@@ -265,9 +265,24 @@
 .nav-item:hover { background: #1a2638; color: #fff; }
 .nav-item.active { background: #2f6fed; color: #fff; box-shadow: 0 6px 16px rgba(47,111,237,.22); }
 
+.sidebar-resize-handle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 40;
+  transition: background-color 0.15s ease;
+}
+
+.sidebar-resize-handle:hover {
+  background: rgba(59, 130, 246, 0.55);
+}
+
 .workspace {
   min-height: 100vh;
-  margin-left: 248px;
+  margin-left: 260px;
 }
 
 .topbar {

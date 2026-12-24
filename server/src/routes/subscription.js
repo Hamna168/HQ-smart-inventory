@@ -164,6 +164,153 @@ router.post('/easypaisa-submit', requireAuth, requireRole('OrganizationOwner', '
   }
 });
 
+// GET /api/subscription/payment-status/:tid - Check status of a specific EasyPaisa TID / tracker token
+router.get('/payment-status/:tid', requireAuth, async (req, res, next) => {
+  try {
+    const tid = String(req.params.tid || '').trim();
+    if (!tid) {
+      return res.status(400).json({ message: 'Transaction ID (TID) is required.' });
+    }
+
+    const payment = await SubscriptionPayment.findOne({
+      organizationId: req.user.organizationId,
+      $or: [
+        { transactionReference: tid },
+        { transactionReference: tid.toUpperCase() },
+        { trackerToken: tid },
+      ],
+    }).sort({ createdAt: -1 });
+
+    if (!payment) {
+      return res.status(404).json({ message: `No payment record found for TID "${tid}".` });
+    }
+
+    // Attempt automatic verification if still pending
+    if (['PENDING', 'PAYMENT_PENDING'].includes(payment.status)) {
+      await attemptAutoVerifyEasypaisaPayment(payment).catch(() => {});
+    }
+
+    const refreshedPayment = await SubscriptionPayment.findById(payment._id);
+    const sub = await getOrCreateSubscription(req.user.organizationId);
+
+    const normalizedStatus =
+      refreshedPayment.status === 'SUCCESS' ? 'APPROVED' :
+      refreshedPayment.status === 'FAILED' || refreshedPayment.status === 'CANCELLED' ? 'REJECTED' :
+      'PENDING';
+
+    res.json({
+      ok: true,
+      tid,
+      paymentId: refreshedPayment._id,
+      status: normalizedStatus,
+      rawStatus: refreshedPayment.status,
+      amount: refreshedPayment.amount,
+      planTier: refreshedPayment.planTier,
+      subscriptionStatus: sub.getComputedStatus(),
+      hasActiveAccess: sub.hasAccess(),
+      currentPeriodEnd: sub.currentPeriodEnd,
+      failureReason: refreshedPayment.failureReason || null,
+    });
+  } catch (e) {
+    next(e);
+  }
+});
+
+// GET /api/subscription/admin/pending - List pending EasyPaisa payments for Platform Admin review
+router.get('/admin/pending', requireAuth, async (req, res, next) => {
+  try {
+    const role = String(req.user.role || '').replace(/[\s_-]+/g, '').toLowerCase();
+    if (!['admin', 'superadmin', 'platformadmin'].includes(role)) {
+      return res.status(403).json({ message: 'Forbidden: Platform Admin privileges required.' });
+    }
+
+    const pending = await SubscriptionPayment.find({
+      status: { $in: ['PENDING', 'PAYMENT_PENDING'] },
+    })
+      .populate('organizationId', 'name code')
+      .sort({ createdAt: -1 })
+      .limit(100);
+
+    res.json(pending);
+  } catch (e) {
+    next(e);
+  }
+});
+
+// POST /api/subscription/admin/payments/:paymentId/decision - One-click Approve / Reject for Platform Admin
+router.post('/admin/payments/:paymentId/decision', requireAuth, async (req, res, next) => {
+  try {
+    const role = String(req.user.role || '').replace(/[\s_-]+/g, '').toLowerCase();
+    if (!['admin', 'superadmin', 'platformadmin'].includes(role)) {
+      return res.status(403).json({ message: 'Forbidden: Platform Admin privileges required.' });
+    }
+
+    const schema = z.object({
+      decision: z.enum(['APPROVE', 'REJECT']),
+      reason: z.string().trim().max(300).optional().default(''),
+    });
+    const { decision, reason } = schema.parse(req.body || {});
+
+    const payment = await SubscriptionPayment.findById(req.params.paymentId);
+    if (!payment) {
+      return res.status(404).json({ message: 'Payment record not found.' });
+    }
+
+    if (decision === 'REJECT') {
+      payment.status = 'FAILED';
+      payment.failureReason = reason || 'Rejected by Platform Admin after verification.';
+      await payment.save();
+
+      await logAudit({
+        req,
+        organizationId: payment.organizationId,
+        action: 'SUBSCRIPTION_PAYMENT_REJECTED',
+        entityType: 'SubscriptionPayment',
+        entityId: payment._id,
+        summary: `Platform Admin rejected EasyPaisa TID ${payment.transactionReference || payment.trackerToken}: ${payment.failureReason}`,
+      });
+
+      return res.json({
+        ok: true,
+        status: 'REJECTED',
+        message: 'Payment rejected.',
+        payment,
+      });
+    }
+
+    const result = await processPaymentConfirmation({
+      trackerToken: payment.trackerToken,
+      transactionReference: payment.transactionReference || `ADMIN-APPR-${Date.now()}`,
+      amount: payment.amount,
+      currency: payment.currency || 'PKR',
+      gatewayData: { approvedBy: req.user.email, decision: 'APPROVE' },
+      performedBy: `PLATFORM_ADMIN (${req.user.name || req.user.email})`,
+      verificationSource: 'PLATFORM_ADMIN_APPROVAL',
+    });
+
+    await logAudit({
+      req,
+      organizationId: payment.organizationId,
+      action: 'SUBSCRIPTION_PAYMENT_APPROVED',
+      entityType: 'SubscriptionPayment',
+      entityId: payment._id,
+      summary: `Platform Admin approved EasyPaisa TID ${payment.transactionReference || payment.trackerToken} (PKR ${payment.amount}). Subscription ACTIVE through ${result.subscription.currentPeriodEnd.toISOString().split('T')[0]}.`,
+    });
+
+    res.json({
+      ok: true,
+      status: 'APPROVED',
+      message: `Payment approved! Subscription is now ACTIVE (${result.subscription.planTier}).`,
+      alreadyProcessed: result.alreadyProcessed,
+      subscriptionStatus: result.subscription.status,
+      hasActiveAccess: result.subscription.hasAccess(),
+      currentPeriodEnd: result.subscription.currentPeriodEnd,
+    });
+  } catch (e) {
+    next(e);
+  }
+});
+
 // POST /api/subscription/easypaisa-check - Trigger immediate automatic verification check for pending payment
 router.post('/easypaisa-check', requireAuth, async (req, res, next) => {
   try {
